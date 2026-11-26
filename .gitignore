@@ -1,0 +1,19 @@
+# 环境与密钥
+.env
+.venv/
+venv/
+
+# 运行时产物
+__pycache__/
+*.py[cod]
+.pytest_cache/
+data/index/*.json
+logs/
+
+# 评测生成物（可留本地，不入库）
+reports/
+
+# IDE
+.idea/
+*.iml
+.DS_Store

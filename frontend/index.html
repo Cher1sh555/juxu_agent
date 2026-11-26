@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>居序Agent · 日常生活多事务统筹</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+         background: #f5f6f8; color: #1f2328; }
+  .wrap { max-width: 760px; margin: 0 auto; min-height: 100vh; display: flex; flex-direction: column; }
+  header { padding: 18px 20px 12px; }
+  header h1 { margin: 0; font-size: 18px; letter-spacing: 1px; }
+  header p { margin: 6px 0 0; font-size: 12px; color: #8a9199; }
+  #log { flex: 1; overflow-y: auto; padding: 8px 16px 16px; }
+  .msg { margin: 12px 0; display: flex; }
+  .msg.user { justify-content: flex-end; }
+  .bubble { max-width: 86%; padding: 12px 14px; border-radius: 12px;
+            background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,.06); font-size: 14px; line-height: 1.7;
+            white-space: pre-wrap; word-break: break-word; }
+  .msg.user .bubble { background: #dfe9ff; }
+  .tags { margin-bottom: 8px; display: flex; flex-wrap: wrap; gap: 6px; }
+  .tag { font-size: 11px; padding: 2px 8px; border-radius: 10px;
+         background: #fff2e0; color: #b06000; }
+  footer { padding: 10px 16px 22px; display: flex; gap: 8px; }
+  textarea { flex: 1; resize: none; height: 52px; padding: 12px 14px; font-size: 14px;
+             border: 1px solid #dcdfe4; border-radius: 10px; outline: none; font-family: inherit; }
+  textarea:focus { border-color: #a8c0ff; }
+  button { width: 84px; border: 0; border-radius: 10px; background: #2f6bff; color: #fff;
+           font-size: 14px; cursor: pointer; }
+  button:disabled { opacity: .55; cursor: default; }
+  .hint { padding: 0 20px 10px; font-size: 12px; color: #9aa1a9; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>居序Agent</h1>
+    <p>一句话说清你要做的事，它会自动拆成饮食 / 打包 / 自查 / 文档 / 日程多件事并一起处理</p>
+  </header>
+  <div id="log">
+    <div class="msg"><div class="bubble">试试：我后天去西安玩3天，出门前想把冰箱里的青菜鸡蛋牛奶吃掉，再帮我看下民宿合同的退房时限</div></div>
+  </div>
+  <div class="hint">Enter 发送，Shift+Enter 换行</div>
+  <footer>
+    <textarea id="q" placeholder="说说你现在要处理的几件生活琐事…"></textarea>
+    <button id="send">发送</button>
+  </footer>
+</div>
+
+<script>
+const log = document.getElementById('log');
+const q = document.getElementById('q');
+const btn = document.getElementById('send');
+
+const SCENE_CN = { meal: '饮食', pack: '打包', repair: '自查', doc: '文档', schedule: '日程' };
+
+function addUser(text) {
+  const d = document.createElement('div');
+  d.className = 'msg user';
+  d.innerHTML = '<div class="bubble"></div>';
+  d.firstChild.textContent = text;
+  log.appendChild(d);
+  log.scrollTop = log.scrollHeight;
+}
+
+function addBot(intents, text) {
+  const d = document.createElement('div');
+  d.className = 'msg';
+  const b = document.createElement('div');
+  b.className = 'bubble';
+  if (intents && intents.length) {
+    const t = document.createElement('div');
+    t.className = 'tags';
+    intents.forEach(k => {
+      const s = document.createElement('span');
+      s.className = 'tag';
+      s.textContent = '命中：' + (SCENE_CN[k] || k);
+      t.appendChild(s);
+    });
+    b.appendChild(t);
+  }
+  const body = document.createElement('div');
+  body.textContent = text;
+  b.appendChild(body);
+  d.appendChild(b);
+  log.appendChild(d);
+  log.scrollTop = log.scrollHeight;
+}
+
+async function send() {
+  const text = q.value.trim();
+  if (!text) return;
+  q.value = '';
+  btn.disabled = true;
+  addUser(text);
+  try {
+    const res = await fetch('/api/chat', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ query: text })
+    });
+    const data = await res.json();
+    addBot(data.intents, data.answer || JSON.stringify(data));
+  } catch (e) {
+    addBot([], '请求失败：' + e.message);
+  } finally {
+    btn.disabled = false;
+    q.focus();
+  }
+}
+
+btn.onclick = send;
+q.addEventListener('keydown', e => {
+  if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); }
+});
+</script>
+</body>
+</html>
