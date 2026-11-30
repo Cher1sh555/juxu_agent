@@ -8,6 +8,10 @@ __pycache__/
 *.py[cod]
 .pytest_cache/
 data/index/*.json
+# 记忆库（运行时生成，不入库）
+data/memory.db
+data/memory.db-wal
+data/memory.db-shm
 logs/
 
 # 评测生成物（可留本地，不入库）

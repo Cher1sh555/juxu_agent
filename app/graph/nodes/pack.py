@@ -1,10 +1,12 @@
 """插件2：出行行李打包清单。"""
 import logging
+import time
 from datetime import timedelta
 
 from app.graph.nodes._common import collect_upstream, pack_result, run_scene_llm
 from app.graph.nodes.query_dates import resolve_query_anchors
 from app.graph.state import JuxuState
+from app.memory.reader import load_context, travel_profile
 from app.schemas.scenes import PackPlan
 from app.timectx import parse_slot_date, today_date
 from app.tools.weather import get_weather
@@ -28,14 +30,19 @@ def _resolve_departure(query: str, inputs: dict, today) :
 
 
 def _fetch_weather(destination: str, departure, days) -> dict:
-    """查天气：成功返回 get_weather 结果；任何失败返回 error dict（不崩）。"""
-    try:
-        n = days if isinstance(days, int) and days > 0 else 1
-        end = departure + timedelta(days=n - 1)
-        return get_weather(destination, departure, end)
-    except Exception:  # noqa: BLE001 —— 天气失败必须降级，不能拖垮打包
-        logger.exception("天气查询失败 city=%s", destination)
-        return {"error": "天气查询未成功，按通用标准准备"}
+    """查天气：成功返回 get_weather 结果；失败重试 1 次（间隔 0.5s），仍失败返回 error dict（不崩）。"""
+    n = days if isinstance(days, int) and days > 0 else 1
+    end = departure + timedelta(days=n - 1)
+    for attempt in range(2):
+        try:
+            return get_weather(destination, departure, end)
+        except Exception:  # noqa: BLE001 —— 天气失败必须降级，不能拖垮打包
+            if attempt == 0:
+                time.sleep(0.5)
+                continue
+            logger.exception("天气查询失败 city=%s（重试后仍失败）", destination)
+            return {"error": "天气查询未成功，按通用标准准备"}
+    return {"error": "天气查询未成功，按通用标准准备"}
 
 
 def pack_node(state: JuxuState) -> dict:
@@ -64,6 +71,12 @@ def pack_node(state: JuxuState) -> dict:
         "raw_query": query,
     }
     need["upstream"] = collect_upstream(state)  # 上游任务产物按 task id 注入
+    # 长期画像里的家所在城市 / 座位偏好等出行默认值（读取失败时为空 dict，不影响主链路）
+    ctx = load_context(query)
+    need["profile"] = travel_profile((ctx or {}).get("profile") or {})
+    # 与 query 相关或 source='user' 的 top5 事实（结构 [{subject,attr,value}]），
+    # 供 pack.md 把「行程目的地 / 家在某市 / 常坐靠窗」等作为默认值；读取失败时为空列表
+    need["facts"] = (ctx or {}).get("facts", [])
 
     plan: PackPlan = run_scene_llm(
         scene="pack",
