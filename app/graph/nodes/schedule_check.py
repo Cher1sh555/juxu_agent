@@ -18,7 +18,7 @@ from zoneinfo import ZoneInfo
 
 from app.graph.nodes.query_dates import DateAnchor
 from app.schemas.scenes import ScheduleItem, SchedulePlan
-from app.timectx import _ROLLOVER_DAYS, _WEEKDAY_CN, parse_slot_date
+from app.timectx import _ROLLOVER_DAYS, _WEEKDAY_CN, parse_slot_date, today_date
 
 _SHANGHAI = ZoneInfo("Asia/Shanghai")
 
@@ -276,7 +276,9 @@ def check_schedule(
     模型排到别的日子时强制拉回；用户指定的日期已过去则下沉为待确认。
     本函数只做校验与下沉，不做 conflicts/plan 数量裁剪（由 sanitize_schedule 负责）。
     """
-    now = now or datetime.now(_SHANGHAI)
+    # 日期分量必须走 today_date()（可能被 JUXU_TODAY 冻结），否则冻结今天后
+    # 「今天时刻已过」会拿真实日期的时刻去比冻结日期，语义割裂；时刻仍用真实时钟。
+    now = now or datetime.combine(today_date(), datetime.now(_SHANGHAI).time(), _SHANGHAI)
     sink: list[str] = []      # 待确认（过去项 / 今天时刻已过）
     warnings: list[str] = []  # 校验修正（星期错位）
     kept: list[ScheduleItem] = []
@@ -356,6 +358,7 @@ def check_schedule(
     # 早于任何采购/整理类动作；时段只在同优先级内决定先后。
     def _sort_key(it):
         dk, tk = _slot_sort_key(it.slot, today)
+        # 紧急分量保留但已不再生效：紧急项在函数末尾被整体移出时间线（见下方「⚠️ 立即」）
         return (dk, 0 if _is_urgent(it.task) else 1, tk)
     kept.sort(key=_sort_key)
 
@@ -390,5 +393,13 @@ def check_schedule(
     _after = [it.slot for it in kept]
     logger.debug("[schedule] sorted before=%s after=%s", _before, _after)
 
-    conflicts = sink + warnings + list(plan.conflicts)
+    # 紧急动作移出时间线，单独成行：时间线要求严格升序，而紧急项按定义会被提到当天最前，
+    # 二者天然冲突。这里把紧急项转成「⚠️ 立即」冲突文本（信息不丢，coverage_check 读 conflicts）。
+    urgent_items = [it for it in kept if _is_urgent(it.task)]
+    kept = [it for it in kept if not _is_urgent(it.task)]
+    urgent_conflicts = [
+        f"⚠️ 立即：{it.task}（原计划 {it.slot}，建议现在就做）" for it in urgent_items
+    ]
+
+    conflicts = urgent_conflicts + sink + warnings + list(plan.conflicts)
     return SchedulePlan(conflicts=conflicts, plan=kept, tips=plan.tips)

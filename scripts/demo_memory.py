@@ -4,7 +4,7 @@
 第二轮："今晚吃什么" → 读取记忆，菜谱避开香菜、用上牛奶。
 
 有 LLM_API_KEY 时走真实模型；没有时自动降级为确定性假模型（仍完整走
-planner → executor → merge → memory_writer 全链路，证明记忆接线生效），
+planner → executor → merge 全链路，并同步触发记忆写入，证明记忆接线生效），
 并在开头打印模式说明。
 """
 import sys
@@ -18,6 +18,16 @@ from app.config import settings
 from app.graph.builder import agent
 from app.memory import db
 from app.memory.db import clear_all
+from app.memory.writer import extract_and_write
+
+
+def _scenes(result: dict) -> list[str]:
+    """从 task_results 取 scene 去重列表（记忆写入已从图中摘除，需显式传入）。"""
+    return sorted({
+        r.get("scene")
+        for r in (result or {}).get("task_results") or []
+        if isinstance(r, dict) and r.get("scene")
+    })
 
 
 def _source_counts() -> dict:
@@ -41,7 +51,7 @@ def _print_turn_delta(before: dict, after: dict) -> None:
 def _install_fake_model():
     """无 API key 时：把 planner / 场景 / 记忆写入的 get_structured_llm 换成确定性假模型。
 
-    假模型仍走真实节点链路（planner→executor→merge→memory_writer），只是把 LLM 调用
+    假模型仍走真实节点链路（planner→executor→merge，记忆写入由脚本同步触发），只是把 LLM 调用
     替换成按消息内容返回预设结构化结果，用来离线证明记忆读写接线正确。
     """
     import json as _json
@@ -157,6 +167,7 @@ def main():
     before1 = _source_counts()
     r1 = agent.invoke({"query": turn1, "messages": []})
     a1 = r1.get("final_answer", "")
+    extract_and_write(turn1, a1, _scenes(r1))  # 图已不写记忆，演示脚本同步写，保证第二轮读得到
     print(a1)
     _print_turn_delta(before1, _source_counts())
 
@@ -164,6 +175,7 @@ def main():
     before2 = _source_counts()
     r2 = agent.invoke({"query": turn2, "messages": []})
     a2 = r2.get("final_answer", "")
+    extract_and_write(turn2, a2, _scenes(r2))  # 同上：同步写本轮记忆
     print(a2)
     _print_turn_delta(before2, _source_counts())
 

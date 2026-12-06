@@ -58,6 +58,7 @@ def pack_node(state: JuxuState) -> dict:
     # - 失败/超时/查不到城市 → error dict
     # - 无 destination 或无日期 → 不调用，weather=None
     weather_payload = None
+    departure = None  # 无 destination 或解析不到日期时保持 None，供下方 resolved_departure 输出
     if destination:
         departure = _resolve_departure(query, inputs, today_date())
         if departure is not None:
@@ -86,9 +87,12 @@ def pack_node(state: JuxuState) -> dict:
         temperature=0.3,
         events=state.get("events"),
         task_id=state.get("task_id"),
+        deadline_ts=state.get("deadline_ts"),
     )
 
     # 把天气结果带进返回 data，供 merge 在小节末尾渲染 🌦 行。
     out = pack_result("pack", plan)
     out["task_results"][0]["data"]["weather_info"] = weather_payload
+    # 代码算出的绝对出发日期（ISO），供评测判定改期是否真的生效，也便于展示「日期是代码算的」
+    out["task_results"][0]["data"]["resolved_departure"] = departure.isoformat() if departure else None
     return out

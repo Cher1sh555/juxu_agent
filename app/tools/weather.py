@@ -1,7 +1,9 @@
 """天气工具：Open-Meteo（免 key），纯标准库 urllib，供 pack 节点自调用。
 
 - 地理编码 + 逐日预报，HTTP 调用统一 timeout=8。
-- 进程内 dict 缓存，TTL 30 分钟，key=(city, start_iso, end_iso)，命中直接返回，禁止写磁盘。
+- 内存缓存 TTL 30 分钟；磁盘缓存 data/cache/weather TTL 6 小时（命中打 cached=True）。
+- 网络失败时依次降级：过期磁盘缓存（cached=True, stale=True）→ 离线兜底数据
+  data/fixtures/weather_fallback.json（offline=True）→ 抛 WeatherError。
 - 任何失败（城市查不到 / 超时 / 非 JSON / 数据为空）抛 WeatherError，由调用方降级。
 - 每次调用写一行日志到 logs/agent.log：
     命中缓存 → [tool] weather city=成都 range=11-30~12-02 cached=True
@@ -13,15 +15,22 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from datetime import date
+from datetime import date, timedelta
+from pathlib import Path
 from typing import Optional
 
 logger = logging.getLogger("juxu")
 
+_ROOT = Path(__file__).resolve().parents[2]
+CACHE_DIR = _ROOT / "data" / "cache" / "weather"
+FIXTURE_PATH = _ROOT / "data" / "fixtures" / "weather_fallback.json"
+
 # 每次 HTTP 调用的超时（需求：registry 上加 timeout=8 → 这里统一为 8 秒）
 _TIMEOUT = 8
-# 缓存 TTL：30 分钟
+# 内存缓存 TTL：30 分钟
 _CACHE_TTL = 1800
+# 磁盘缓存 TTL：6 小时（进程重启后仍可复用，减少演示时断网等待）
+_DISK_TTL = 6 * 3600
 
 # key: (city, start_iso, end_iso) -> {"data": <get_weather 结果>, "ts": <写入时间戳>}
 _cache: dict[tuple, dict] = {}
@@ -105,6 +114,44 @@ def _build_summary(days: list[dict]) -> str:
     return "；".join(parts)
 
 
+def _disk_path(city: str, start: date, end: date) -> Path:
+    safe = city.replace("/", "_").replace("\\", "_").replace(":", "_")
+    return CACHE_DIR / f"{safe}_{start.isoformat()}_{end.isoformat()}.json"
+
+
+def _read_disk(path: Path) -> Optional[dict]:
+    """读磁盘缓存；文件不存在或损坏返回 None（绝不影响主流程）。"""
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except Exception:  # noqa: BLE001
+        return None
+    return raw if isinstance(raw, dict) else None
+
+
+def _write_disk(path: Path, data: dict) -> None:
+    """写磁盘缓存；失败只记日志（只读目录/权限问题不拖垮打包）。"""
+    try:
+        CACHE_DIR.mkdir(parents=True, exist_ok=True)
+        path.write_text(
+            json.dumps({"data": data, "ts": time.time()}, ensure_ascii=False),
+            encoding="utf-8",
+        )
+    except Exception:  # noqa: BLE001
+        logger.warning("[tool] weather 磁盘缓存写入失败 path=%s", path, exc_info=True)
+
+
+def _load_fixture(city: str) -> Optional[dict]:
+    """读离线兜底数据（杭州/北京/西安 各 3 天）；没有该城市返回 None。"""
+    try:
+        raw = json.loads(FIXTURE_PATH.read_text(encoding="utf-8"))
+    except Exception:  # noqa: BLE001
+        return None
+    if not isinstance(raw, dict):
+        return None
+    item = raw.get(city) or raw.get(city.rstrip("市"))
+    return item if isinstance(item, dict) and item.get("days") else None
+
+
 def get_weather(city: str, start: date, end: date) -> dict:
     """查 city 在 [start, end] 的逐日预报。
 
@@ -118,11 +165,23 @@ def get_weather(city: str, start: date, end: date) -> dict:
         raise WeatherError("参数无效")
 
     key = (city, start.isoformat(), end.isoformat())
+    now = time.time()
     cached = _cache.get(key)
-    if cached and (time.time() - cached["ts"]) < _CACHE_TTL:
+    if cached and (now - cached["ts"]) < _CACHE_TTL:
         logger.info("[tool] weather city=%s range=%s~%s cached=True",
                     city, _mmdd(start), _mmdd(end))
         return {**cached["data"], "cached": True}   # 命中缓存：打 cached 标记，供评测区分
+
+    # 磁盘缓存：6 小时内新鲜则直接用（进程重启后仍生效）
+    disk_path = _disk_path(city, start, end)
+    disk = _read_disk(disk_path)
+    if disk and isinstance(disk.get("data"), dict) and \
+            (now - float(disk.get("ts") or 0)) < _DISK_TTL:
+        data = disk["data"]
+        _cache[key] = {"data": data, "ts": now}
+        logger.info("[tool] weather city=%s range=%s~%s cached=True(disk)",
+                    city, _mmdd(start), _mmdd(end))
+        return {**data, "cached": True}
 
     t0 = time.time()
     ok = False
@@ -174,7 +233,39 @@ def get_weather(city: str, start: date, end: date) -> dict:
         }
         ok = True
         _cache[key] = {"data": result, "ts": time.time()}
+        _write_disk(disk_path, result)
         return result
+    except Exception as e:  # noqa: BLE001 —— 网络/解析失败统一走离线降级
+        # 1) 过期磁盘缓存：有就按历史数据返回（标记 stale）
+        if disk and isinstance(disk.get("data"), dict):
+            logger.warning("[tool] weather city=%s 网络失败，使用过期磁盘缓存", city, exc_info=True)
+            return {**disk["data"], "cached": True, "stale": True}
+        # 2) 离线兜底数据（杭州/北京/西安）—— 诚实优先：数值是示例，非真实预报
+        fixture = _load_fixture(city)
+        if fixture:
+            # 按请求区间重写日期（第 i 天 = start + i 天），不把 fixture 里的 11-30 冒充成 12-07
+            span = (end - start).days + 1
+            raw_days = list(fixture["days"])[:max(span, 1)]
+            days = []
+            for i, d in enumerate(raw_days):
+                nd = dict(d)
+                nd["date"] = (start + timedelta(days=i)).isoformat()
+                days.append(nd)
+            logger.warning("[tool] weather city=%s 网络失败，使用离线示例数据（非真实预报）",
+                           city, exc_info=True)
+            return {
+                "city": fixture.get("city", city),
+                "range": [start.isoformat(), end.isoformat()],
+                "days": days,
+                "summary": _build_summary(days),
+                "cached": False,
+                "offline": True,
+                "synthetic": True,
+            }
+        # 3) 都没有：保持原有失败语义
+        if isinstance(e, WeatherError):
+            raise
+        raise WeatherError(f"{type(e).__name__}: {e}") from e
     finally:
         elapsed = round(time.time() - t0, 2)
         logger.info("[tool] weather city=%s range=%s~%s ok=%s 用时=%ss",
@@ -182,5 +273,10 @@ def get_weather(city: str, start: date, end: date) -> dict:
 
 
 def _clear_cache() -> None:
-    """测试用：清空内存缓存。"""
+    """测试用：清空内存缓存与磁盘缓存（保证用例间互不污染）。"""
     _cache.clear()
+    try:
+        for p in CACHE_DIR.glob("*.json"):
+            p.unlink()
+    except OSError:
+        pass

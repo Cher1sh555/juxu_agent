@@ -14,6 +14,8 @@ class Settings:
         self.llm_base_url: str = os.getenv("LLM_BASE_URL", "https://api.deepseek.com/v1")
         self.llm_api_key: str = os.getenv("LLM_API_KEY", "")
         self.llm_model: str = os.getenv("LLM_MODEL", "deepseek-chat")
+        # 官方价（元 / 千 tokens），默认 0 表示不估算花费；按需在 .env 配 LLM_PRICE_PER_1K
+        self.llm_price_per_1k: float = float(os.getenv("LLM_PRICE_PER_1K", "0") or 0)
 
         # 向量：留空则走本地哈希向量（零依赖、免 API 额度）
         self.embed_model: str = os.getenv("EMBED_MODEL", "")

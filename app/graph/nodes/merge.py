@@ -47,11 +47,17 @@ def _render_pack(d: dict) -> str:
             if len(rng) >= 2 and isinstance(rng[0], str) and isinstance(rng[1], str):
                 range_str = f"{rng[0][5:]}~{rng[1][5:]}"   # "2026-11-30" → "11-30"
             first = w["days"][0]
-            lines.append(
-                f"🌦 已查天气：{w.get('city', '')} {range_str} "
+            detail = (
+                f"{w.get('city', '')} {range_str} "
                 f"{first.get('desc', '')} {first.get('tmin', '')}~{first.get('tmax', '')}℃、"
-                f"降水 {first.get('rain_prob', '')}%（来自 Open-Meteo）"
+                f"降水 {first.get('rain_prob', '')}%"
             )
+            if w.get("offline"):
+                lines.append(f"🌦 未联网，示例数据（非真实预报）：{detail}")
+            elif w.get("cached"):
+                lines.append(f"🌦 已查天气（缓存）：{detail}（来自 Open-Meteo）")
+            else:
+                lines.append(f"🌦 已查天气：{detail}（来自 Open-Meteo）")
     return "\n".join(lines)
 
 
@@ -88,8 +94,14 @@ def _render_doc(d: dict) -> str:
 
 def _render_schedule(d: dict) -> str:
     lines = []
-    if d.get("conflicts"):
-        lines.append("- 冲突：" + "；".join(d["conflicts"]))
+    conflicts = d.get("conflicts") or []
+    # 紧急动作单独成行（⚠️ 立即 → ⚠️ 先做），其余冲突仍合并成一条「冲突：」
+    immediate = [c for c in conflicts if c.startswith("⚠️ 立即")]
+    others = [c for c in conflicts if not c.startswith("⚠️ 立即")]
+    for c in immediate:
+        lines.append("- ⚠️ 先做：" + c[len("⚠️ 立即："):])
+    if others:
+        lines.append("- 冲突：" + "；".join(others))
     for it in d.get("plan", []):
         lines.append(f"- {it['slot']} → {it['task']}")
     if d.get("tips"):

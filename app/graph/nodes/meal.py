@@ -29,5 +29,6 @@ def meal_node(state: JuxuState) -> dict:
         temperature=0.3,
         events=state.get("events"),
         task_id=state.get("task_id"),
+        deadline_ts=state.get("deadline_ts"),
     )
     return pack_result("meal", plan)

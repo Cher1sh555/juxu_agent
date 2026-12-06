@@ -40,29 +40,21 @@ def sanitize_schedule(plan: SchedulePlan, today: date | None = None) -> Schedule
     raw = missing + [_norm(c) for c in plan.conflicts]
     deduped = semantic_dedup(raw)
 
-    # 优先级：A 待确认/待补充（安全 + 事件覆盖，P0）→ B 缺失信息（≤2）→ C 校验修正 → D 其它
+    # 优先级：immediate 紧急动作（单行）→ A 待确认/待补充（安全 + 事件覆盖，P0）
+    # → B 缺失信息（≤2）→ C 校验修正 → D 其它
+    immediate = [c for c in deduped if c.startswith("⚠️ 立即")][:1]  # 只留第一条，避免占满配额
     safety = [c for c in deduped if c.startswith(("待确认", "待补充安排"))]
     miss = [c for c in deduped if c.startswith("缺失信息")]
     warn = [c for c in deduped if c.startswith("校验修正")]
-    rest = [c for c in deduped if not c.startswith(("待确认", "待补充安排", "缺失信息", "校验修正"))]
+    rest = [c for c in deduped if not c.startswith(
+        ("⚠️ 立即", "待确认", "待补充安排", "缺失信息", "校验修正"))]
 
     conflicts: list[str] = []
-    for c in safety:
-        if len(conflicts) >= _MAX_CONFLICTS:
-            break
-        conflicts.append(c)
-    for c in miss[:_MAX_MISSING]:
-        if len(conflicts) >= _MAX_CONFLICTS:
-            break
-        conflicts.append(c)
-    for c in warn:
-        if len(conflicts) >= _MAX_CONFLICTS:
-            break
-        conflicts.append(c)
-    for c in rest:
-        if len(conflicts) >= _MAX_CONFLICTS:
-            break
-        conflicts.append(c)
+    for group in (immediate, safety, miss[:_MAX_MISSING], warn, rest):
+        for c in group:
+            if len(conflicts) >= _MAX_CONFLICTS:
+                break
+            conflicts.append(c)
 
     kept = list(plan.plan)[:_MAX_PLAN]
     return SchedulePlan(conflicts=conflicts, plan=kept, tips=plan.tips)
@@ -83,6 +75,7 @@ def schedule_node(state: JuxuState) -> dict:
         temperature=0.2,
         events=state.get("events"),
         task_id=state.get("task_id"),
+        deadline_ts=state.get("deadline_ts"),
     )
     today = today_date()
     query = state["query"]

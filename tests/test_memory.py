@@ -108,57 +108,23 @@ def test_oneoff_not_written(mem_db, monkeypatch):
     assert db.count_episodes() == 1
 
 
-# ---------- 6) writer 抛异常时主链路仍返回正常答案 ----------
-def test_writer_failure_does_not_break_main_link(tmp_path, monkeypatch):
-    from app.graph import builder
-    from app.graph.nodes import _common
-    from app.schemas.scenes import MealPlan, PackPlan
+# ---------- 6) writer 抛异常时：memory_writer_node 直接吞掉（节点已从图中摘除，直接测函数） ----------
+def test_writer_node_swallows_extract_failure(tmp_path, monkeypatch):
+    from app.graph.nodes import memory_writer
 
     # 隔离 db，避免污染真实 memory.db
     monkeypatch.setattr(db, "DB_PATH", str(tmp_path / "m.db"))
 
-    fake_data = {
-        "meal": MealPlan(recipes=[], shopping_list=["葱"], expire_priority=["牛奶"], note=""),
-        "pack": PackPlan(
-            items=[{"category": "证件", "items": ["身份证"]}],
-            reminders=["充电器"],
-            weather_note="多雨",
-        ),
-    }
-
-    class _FakeStructured:
-        def __init__(self, schema):
-            self.schema = schema
-
-        def invoke(self, messages):
-            return fake_data["meal"] if self.schema is MealPlan else fake_data["pack"]
-
-    def _fake_get_structured_llm(schema, temperature=0.0):
-        return _FakeStructured(schema)
-
-    monkeypatch.setattr(_common, "get_structured_llm", _fake_get_structured_llm)
-
-    fake_plan = {
-        "user_goal": "去西安玩",
-        "tasks": [
-            {"id": "t1", "scene": "meal", "depends_on": [], "inputs": {}, "reason": ""},
-            {"id": "t2", "scene": "pack", "depends_on": [], "inputs": {}, "reason": ""},
-        ],
-    }
-    monkeypatch.setattr(builder, "plan_node", lambda s: {"plan": fake_plan})
-
-    # 记忆写入强制抛错 → memory_writer 节点必须吞掉，主链路照常返回
+    # 记忆写入强制抛错 → 节点必须内部兜底：不抛异常、返回空 dict
     def _raise(*a, **k):
         raise RuntimeError("memory boom")
 
-    monkeypatch.setattr("app.graph.nodes.memory_writer.extract_and_write", _raise)
+    monkeypatch.setattr(memory_writer, "extract_and_write", _raise)
 
-    graph = builder.build_graph()
-    result = graph.invoke({"query": "去西安玩3天", "messages": []})
-
-    assert result.get("final_answer")
-    assert "已同时处理" in result["final_answer"]
-    assert "身份证" in result["final_answer"]
+    out = memory_writer.memory_writer_node(
+        {"query": "去西安玩3天", "final_answer": "已同时处理 2 件事", "task_results": []}
+    )
+    assert out == {}
 
 
 # ---------- 7) clear 之后 load_context 返回空 ----------
@@ -308,6 +274,16 @@ def test_m02_destination_memory_reused_for_weather(mem_db, monkeypatch):
     # 第一轮：写记忆
     r1 = agent.invoke({"query": "我下周一去杭州出差", "messages": []})
     assert r1.get("final_answer")
+    # 记忆抽取已从图中摘除，测试需显式同步写（与 run_eval 一致），保证第二轮读得到
+    writer.extract_and_write(
+        "我下周一去杭州出差",
+        r1.get("final_answer", ""),
+        sorted({
+            r.get("scene")
+            for r in (r1.get("task_results") or [])
+            if isinstance(r, dict) and r.get("scene")
+        }),
+    )
 
     # 断言：杭州被抽成 active fact（source=user）
     active = db.load_active_facts()
@@ -322,3 +298,63 @@ def test_m02_destination_memory_reused_for_weather(mem_db, monkeypatch):
     pack_data = next((r.get("data") for r in r2.get("task_results", []) if r.get("scene") == "pack"), {})
     wi = pack_data.get("weather_info") or {}
     assert wi.get("city") == "杭州", wi
+
+
+# ---------- 12) 三轮否定：忌口香菜 → 现在能吃香菜了 → 第三轮不再注入香菜 ----------
+def test_negation_deactivates_profile_three_turns(mem_db, monkeypatch):
+    class _NegLLM:
+        """按用户原句返回写入内容：首轮记忌口，次轮按 __CLEARED__ 作废。"""
+
+        def __call__(self, schema, temperature=0.0):
+            return self
+
+        def invoke(self, messages):
+            text = str(getattr(messages[-1], "content", "") or "")
+            if "能吃香菜" in text:
+                return MemoryWrite(
+                    profile_updates=[ProfileUpdate(key="忌口", value="__CLEARED__")],
+                    episode_summary="用户已能吃香菜",
+                )
+            if "忌口香菜" in text:
+                return MemoryWrite(
+                    profile_updates=[ProfileUpdate(key="忌口", value="香菜")],
+                    episode_summary="用户忌口香菜",
+                )
+            return MemoryWrite(episode_summary="")
+
+    monkeypatch.setattr(writer, "get_structured_llm", lambda schema, temperature=0.0: _NegLLM())
+
+    # 第一轮：忌口入库，note 含香菜
+    writer.extract_and_write("我忌口香菜", "好的，已记录")
+    assert "香菜" in reader.load_context("晚饭吃什么")["note"]
+
+    # 第二轮：用户否定旧偏好 → 写入 __CLEARED__，画像置为作废
+    writer.extract_and_write("我现在能吃香菜了", "好的，已更新")
+
+    # 第三轮：note 不再含香菜，画像里也没有忌口
+    ctx3 = reader.load_context("今晚做个香菜拌牛肉")
+    assert "香菜" not in ctx3["note"]
+    assert "忌口" not in ctx3["profile"]
+    # 库里保留作废标记，active=0（审计可查，但不再注入）
+    with db._connect() as conn:
+        row = conn.execute("SELECT value, active FROM profile WHERE key='忌口'").fetchone()
+    assert row == ("__CLEARED__", 0)
+
+
+# ---------- 16) 本轮显式更正覆盖旧画像（不被旧值污染） ----------
+def test_load_context_override_city_from_query(mem_db):
+    db.upsert_profile("常住城市", "西安")
+    ctx = reader.load_context("我现在常住北京了")
+    assert "西安" not in ctx["note"]
+    assert "北京" in ctx["note"]
+    assert "本轮更正" in ctx["note"]
+    assert ctx["profile"].get("常住城市") == "北京"
+
+
+# ---------- 17) clear_all 之后同一 session 不再继承上一轮计划 ----------
+def test_clear_all_removes_session_plan(mem_db):
+    db.save_turn("demo1", 1, "下周一去杭州出差三天",
+                 {"tasks": [{"id": "t1", "scene": "pack"}]}, "已排好")
+    assert db.load_last_plan("demo1") is not None
+    db.clear_all()
+    assert db.load_last_plan("demo1") is None

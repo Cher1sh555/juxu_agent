@@ -80,5 +80,6 @@ def doc_node(state: JuxuState) -> dict:
         temperature=0.1,
         events=state.get("events"),
         task_id=state.get("task_id"),
+        deadline_ts=state.get("deadline_ts"),
     )
     return pack_result("doc", review)

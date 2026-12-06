@@ -84,9 +84,9 @@ def test_city_not_found_pack_uses_error(monkeypatch):
     monkeypatch.setattr(pack, "run_scene_llm", fake_run)
 
     state = {
-        "query": "去杭州出差",
+        "query": "去拉萨出差",
         "slots": {},
-        "inputs": {"destination": "杭州", "departure_date": "2026-11-30"},
+        "inputs": {"destination": "拉萨", "departure_date": "2026-11-30"},
     }
     out = pack.pack_node(state)
 
@@ -111,9 +111,9 @@ def test_timeout_pack_does_not_crash(monkeypatch):
     monkeypatch.setattr(pack, "run_scene_llm", fake_run)
 
     state = {
-        "query": "去杭州出差",
+        "query": "去拉萨出差",
         "slots": {},
-        "inputs": {"destination": "杭州", "departure_date": "2026-11-30"},
+        "inputs": {"destination": "拉萨", "departure_date": "2026-11-30"},
     }
     out = pack.pack_node(state)  # 不抛
 
@@ -250,9 +250,9 @@ def test_weather_error_answer_still_contains_destination(monkeypatch):
     monkeypatch.setattr(pack, "run_scene_llm", fake_run)
 
     state = {
-        "query": "去北京出差",
+        "query": "去拉萨出差",
         "slots": {},
-        "inputs": {"destination": "北京", "departure_date": "2026-11-30",
+        "inputs": {"destination": "拉萨", "departure_date": "2026-11-30",
                    "days": 2, "trip_type": "出差"},
     }
     out = pack.pack_node(state)
@@ -264,4 +264,62 @@ def test_weather_error_answer_still_contains_destination(monkeypatch):
         "task_results": out["task_results"],
         "plan": {"tasks": [{"id": "t1", "scene": "pack"}]},
     })["final_answer"]
-    assert "北京" in merged
+    assert "拉萨" in merged
+
+
+# ---------- 6) 网络失败且城市有兜底数据 → offline=True，不抛异常 ----------
+def test_network_failure_uses_fixture_offline(monkeypatch):
+    weather._clear_cache()
+
+    def boom(url, timeout=None):
+        raise socket.timeout("timed out")
+
+    monkeypatch.setattr(weather.urllib.request, "urlopen", boom)
+    r = weather.get_weather("杭州", date(2026, 12, 7), date(2026, 12, 9))
+
+    assert r.get("offline") is True
+    assert r.get("synthetic") is True
+    assert r.get("cached") is False
+    assert r.get("city") == "杭州"
+    assert len(r.get("days") or []) == 3
+    # 诚实优先：日期按请求区间重写（第 i 天 = start + i 天），不把 fixture 的 11-30 冒充成 12-07
+    assert [d["date"] for d in r["days"]] == ["2026-12-07", "2026-12-08", "2026-12-09"]
+    assert "12-07" in r.get("summary", "")
+    # 合并渲染：三态文案中的「未联网」分支，必须明确标注「非真实预报」
+    merged = merge_node({
+        "task_results": [{"scene": "pack", "data": {
+            "items": [], "weather_info": r,
+        }}],
+        "plan": {"tasks": [{"id": "t1", "scene": "pack"}]},
+    })["final_answer"]
+    assert "🌦 未联网，示例数据（非真实预报）" in merged
+
+
+# ---------- 7) 磁盘缓存：清空内存后仍能命中（cached=True），不发起网络 ----------
+def test_disk_cache_survives_memory_clear(monkeypatch):
+    weather._clear_cache()
+    fc = {
+        "daily": {
+            "time": ["2026-11-30"],
+            "weather_code": [0],
+            "temperature_2m_max": [20],
+            "temperature_2m_min": [10],
+            "precipitation_probability_max": [0],
+        }
+    }
+    monkeypatch.setattr(
+        weather.urllib.request, "urlopen", _urlopen_factory(_HANGZHOU_GEO, fc)
+    )
+    first = weather.get_weather("杭州", date(2026, 11, 30), date(2026, 11, 30))
+    assert first.get("cached") is False
+
+    # 只清内存缓存，磁盘文件保留
+    weather._cache.clear()
+
+    def forbidden(url, timeout=None):
+        raise AssertionError("命中磁盘缓存时不得发起网络请求")
+
+    monkeypatch.setattr(weather.urllib.request, "urlopen", forbidden)
+    second = weather.get_weather("杭州", date(2026, 11, 30), date(2026, 11, 30))
+    assert second.get("cached") is True
+    assert second.get("days") == first.get("days")

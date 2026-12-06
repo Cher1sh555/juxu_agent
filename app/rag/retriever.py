@@ -1,4 +1,4 @@
-"""场景 → 知识库映射：路由只能访问白名单内的库，跨域幻觉被结构性掐断。"""
+"""场景 → 知识库映射：各场景节点只能检索自己白名单内的库，跨域幻觉被结构性掐断。"""
 from langchain_core.documents import Document
 from langchain_core.retrievers import BaseRetriever
 from pydantic import ConfigDict

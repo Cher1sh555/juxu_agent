@@ -1,0 +1,26 @@
+{
+  "杭州": {
+    "city": "杭州",
+    "days": [
+      {"date": "2026-11-30", "code": 61, "desc": "小雨", "tmax": 18, "tmin": 12, "rain_prob": 70},
+      {"date": "2026-12-01", "code": 3, "desc": "多云", "tmax": 20, "tmin": 13, "rain_prob": 20},
+      {"date": "2026-12-02", "code": 0, "desc": "晴", "tmax": 22, "tmin": 14, "rain_prob": 5}
+    ]
+  },
+  "北京": {
+    "city": "北京",
+    "days": [
+      {"date": "2026-11-30", "code": 0, "desc": "晴", "tmax": 8, "tmin": -2, "rain_prob": 0},
+      {"date": "2026-12-01", "code": 2, "desc": "多云", "tmax": 7, "tmin": -1, "rain_prob": 10},
+      {"date": "2026-12-02", "code": 3, "desc": "多云", "tmax": 6, "tmin": 0, "rain_prob": 20}
+    ]
+  },
+  "西安": {
+    "city": "西安",
+    "days": [
+      {"date": "2026-11-30", "code": 3, "desc": "多云", "tmax": 12, "tmin": 4, "rain_prob": 15},
+      {"date": "2026-12-01", "code": 61, "desc": "小雨", "tmax": 11, "tmin": 5, "rain_prob": 60},
+      {"date": "2026-12-02", "code": 2, "desc": "多云", "tmax": 13, "tmin": 6, "rain_prob": 10}
+    ]
+  }
+}

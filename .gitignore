@@ -15,9 +15,22 @@ data/memory.db-shm
 logs/
 
 # 评测生成物（可留本地，不入库）
-reports/
+reports/*
+# 评测证据随仓库提交，评委克隆后可见
+!reports/eval_report.md
+!reports/mutation_report.md
+
+# 临时目录/文件（TEMP 不可写时 gettempdir() 会回退到仓库根目录，既有目录也有文件）
+tmp*
+pytest-of-*/
+.pytest_tmp*/
+.ptmp/
+data/cache/
+.review_*
 
 # IDE
 .idea/
 *.iml
 .DS_Store
+
+# 仓库根的 8 位随机目录/文件是 TEMP 不可写时 tempfile 的回退产物，见 scripts/clean_tmp.ps1

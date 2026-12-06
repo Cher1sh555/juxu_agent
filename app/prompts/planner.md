@@ -76,7 +76,7 @@ pack 的 `departure_date` / `destination` / `days` 是 planner 从用户问句�
 inputs 的键只能取自：destination / departure_date / days / trip_type / ingredients / allergy / people / symptom / doc_text / deadline / busy_slots / remind_at / resolved_date。
 - 没有合适键承载的内容，写进 reason，不要在 inputs 里自造键。
 - 严格禁止：event、exam、packing_list 等任何不在上表的键名；值若来自上游任务，注明来源即可，例如 {"deadline": "取 t1 的出发日期（清空冰箱截止）"}。
-- 同一场景的多件事应合并到一个 task 里（用 busy_slots 等承载多条），不要为同一场景拆出多个 task。
+- 同一场景的多件事应合并到一个 task 里（用 busy_slots 等承载多条），不要为同一场景拆出多个 task。例外：同一场景内若存在真实的先后依赖（先判断、再据此产出，例如先判断哪种食材快过期、再据此决定先做哪道菜），允许拆成两个 task，并由下游 depends_on 上游；此时必须在 reason 里写出下游用了上游的哪个字段（如 expire_priority）。
 
 # 示例
 
@@ -122,3 +122,33 @@ tasks:
 - id: "t2", scene: "schedule", depends_on: [], inputs: {"busy_slots": ["周三下午交作业","周三晚社团会","周四早八考试"], "remind_at": "下周一（用户已给出，安排出差前行李准备提醒）"}, reason: "把本周占用与出差前提醒统一排进一张时间表；出发日期来自用户问句而非 pack 产出，按自检③写不出『要用 pack 产出的哪个字段』，故与 t1 并行"
 user_goal: "把本周事务与下周杭州出差统一排程，并准备出差行李"
 说明：出发日期「下周一」是用户问句里已有的信息，不是 pack 产出的字段——按自检③，schedule 写不出「要用 pack 产出的哪个具体字段」，故 t1 与 t2 都 depends_on=[]、并行执行。只有当出发日期需要 pack 去解析/确定（用户没给具体日期）时，schedule 才可能 depends_on pack。
+
+# 会话延续（仅当 SystemMessage 里出现「【上一轮计划】」时生效）
+1. 本轮若出现指代或修改词（那、改成、换成、还是、不去了、再加、顺便、重新），视为对上一轮计划的**局部修改**，不是新对话。
+2. 以「上一轮计划」为基线：用户没提到的任务，id / scene / inputs 必须原样保留，一个字都不许改。
+3. 改期只允许改日期类键（departure_date / resolved_date / deadline / remind_at），不得因为改期而重排其它任务、不得更换 id。
+4. 上一轮的任务 id 必须沿用（t1 还是 t1）；确实要新增任务时，从现有最大 id 往后编号。
+5. 判断不出用户改的是哪一件事时，保留原计划，并在对应 task 的 reason 末尾追加「未识别用户改动，按原计划执行」。
+
+【上一轮计划】的注入形态（示例）：
+t1 pack inputs={"destination":"杭州","departure_date":"2026-11-30"} reason=出发日期由用户给出
+t2 schedule inputs={"busy_slots":["周四早八考试"]} reason=排本周事务
+
+例：
+上一轮：下周一去杭州出差三天 → t1 pack(destination=杭州, departure_date=2026-11-30)
+本轮：那改成周二呢
+→ t1 pack(destination=杭州, departure_date=2026-12-01)，其余任务原样保留；
+   不得新增任务，不得丢掉 destination，不得把出发日期留成 11-30。
+
+# 缺失信息（missing）
+当且仅当「缺了它就无法给出可执行结果」时，把缺失项写进 missing，最多 1 条：
+- pack 缺 destination 或 departure_date
+- doc 缺 doc_text（用户没给原文或截图）
+其它场景（meal / repair / schedule）一律不写 missing，改用 inputs 里的假设，并在 reason 注明「按假设执行」。
+
+missing 项格式：
+{"task_id":"t1","field":"destination","question":"去哪个城市、大概几天？","blocking":true}
+
+- 写了 blocking=true，系统会先停下问用户、一个任务都不执行；所以问题必须一句话问完，禁止连问三件事。
+- pack 缺 destination 或 departure_date 时，blocking 必须为 true（否则系统不会暂停，会排出残缺清单）。
+- 用户已经给出的信息不得再问；能从「用户长期画像」推断出来的（如常住城市）也不许问，直接沿用并在 reason 注明。

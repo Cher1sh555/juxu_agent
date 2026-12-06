@@ -4,6 +4,8 @@
 所有异常内部吞掉并写 warning 日志；即使 extract_and_write 内部已兜底，这里再包一层，
 确保节点自身绝不抛错中断图执行。
 """
+# 注意：本节点已从图中摘除（merge 直接连 END），改由 API 层在响应后后台触发；
+# 文件与函数保留，供测试直接调用及未来复用。
 import logging
 
 from app.graph.state import JuxuState

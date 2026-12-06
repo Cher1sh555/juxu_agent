@@ -342,42 +342,54 @@ def test_today_time_passed_sink_suggests_next_week():
     assert "是否指" in c and "12-03" in c and "星期四" in c
 
 
-# ---------- P0：紧急动作优先 —— 当天排最前，早于采购/整理 ----------
-def test_urgent_action_sorted_first_same_day():
-    # 水管漏水：买生料带（上午）排在关阀止水（下午）之前 → 必须重排，关阀第一
+# ---------- P0：紧急动作移出时间线，单独成「⚠️ 立即」冲突行 ----------
+def test_urgent_action_moved_out_of_timeline_into_conflict():
+    # 紧急项被移出时间线，时间线只剩普通项；紧急信息进 conflicts（不丢失）
     p = _plan([
         ("买生料带", "11-30 星期一 上午"),
         ("关阀止水", "11-30 星期一 下午"),
     ])
     out = check_schedule(p, TODAY)
-    tasks = [i.task for i in out.plan]
-    assert tasks[0] == "关阀止水", tasks          # 紧急项当天第一
-    assert "买生料带" in tasks
-    # 无违例 warning
-    assert not any("未能重排" in c for c in out.conflicts)
+    assert [i.task for i in out.plan] == ["买生料带"]
+    urgent = [c for c in out.conflicts if c.startswith("⚠️ 立即")]
+    assert len(urgent) == 1 and "关阀止水" in urgent[0]
 
 
-def test_urgent_does_not_jump_across_days():
-    # 紧急项在 12-01，普通项在 11-30 → 日期优先，11-30 仍在前（紧急只在当天插队）
+def test_urgent_moved_out_regardless_of_day():
+    # 跨天也一样：紧急项不进时间线，只在冲突里提示
     p = _plan([
         ("买生料带", "11-30 星期一 上午"),
         ("关阀止水", "12-01 星期二 上午"),
     ])
     out = check_schedule(p, TODAY)
-    slots = [i.slot for i in out.plan]
-    assert "11-30" in slots[0]
-    assert "12-01" in slots[1]
+    assert [i.slot for i in out.plan] == ["11-30 星期一 上午"]
+    assert any(c.startswith("⚠️ 立即") and "关阀止水" in c for c in out.conflicts)
 
 
-def test_two_urgent_items_sort_by_time_within_day():
-    # 同一天两个紧急项：仍按时段升序（拔电上午 < 关阀下午）
+def test_multiple_urgent_items_all_moved_out():
+    # 多个紧急项全部移出；时间线为空（不含任何紧急动作）
     p = _plan([
         ("关阀止水", "11-30 星期一 下午"),
         ("拔电断电", "11-30 星期一 上午"),
     ])
     out = check_schedule(p, TODAY)
-    tasks = [i.task for i in out.plan]
-    assert tasks == ["拔电断电", "关阀止水"], tasks
+    assert out.plan == []
+    urgent = [c for c in out.conflicts if c.startswith("⚠️ 立即")]
+    assert len(urgent) == 2
+
+
+# ---------- 新增：s13 场景（傍晚报修 + 中午检查 + 下午采购） ----------
+def test_s13_urgent_move_keeps_timeline_ascending():
+    p = _plan([
+        ("联系物业或维修师傅报修", "11-26 星期四 傍晚"),
+        ("检查漏水点并拍照记录", "11-26 星期四 中午"),
+        ("采购生料带等维修材料", "11-26 星期四 下午"),
+    ])
+    out = check_schedule(p, TODAY, now=datetime(2026, 11, 26, 0, 0))
+    # 紧急（报修）移出后，时间线严格升序：中午 → 下午
+    assert [i.slot for i in out.plan] == ["11-26 星期四 中午", "11-26 星期四 下午"]
+    urgent = [c for c in out.conflicts if c.startswith("⚠️ 立即")]
+    assert len(urgent) == 1 and "报修" in urgent[0]
 
 
 # ---------- P2：同一时间槽相邻去重（slot 完全相同才合并，task 用「；」连接） ----------

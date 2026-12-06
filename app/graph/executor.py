@@ -15,6 +15,7 @@ import copy
 import logging
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from contextvars import ContextVar
 
 from app.graph.field_whitelist import (
     extract_claimed_fields,
@@ -26,6 +27,10 @@ from app.graph.state import JuxuState
 from app.schemas.plan import TaskPlan
 
 logger = logging.getLogger("juxu.executor")
+
+# 流式回调通道：SSE 端点在调用 agent.invoke 的线程里 set 本 ContextVar，
+# executor_node 读取后传给 execute_plan，从而把任务级事件推给前端（无需改 graph state 契约）。
+CURRENT_ON_EVENT: ContextVar = ContextVar("juxu_on_event", default=None)
 
 NODE_MAP = {
     "meal": meal.meal_node,
@@ -162,17 +167,33 @@ def _run_one(fn, task_state: dict, task: dict, events: list):
         return ("err", f"{type(e).__name__}: {e}")
 
 
-def execute_plan(plan, base_state: dict, node_map: dict | None = None, events: list | None = None) -> dict:
+def execute_plan(plan, base_state: dict, node_map: dict | None = None,
+                 events: list | None = None, on_event=None,
+                 deadline_s: float = 45.0) -> dict:
     """执行 TaskPlan，返回 {"task_results", "task_outputs", "failed", "stats"}。
 
     - plan：TaskPlan 对象或其 model_dump 后的 dict（含 tasks / user_goal）。
     - node_map：可注入的 {scene: node_fn}，测试用；默认走真实 NODE_MAP。
     - events：可选列表，追加 (timestamp, task_id, phase, info) 执行事件，供日志/断言。
+    - on_event：可选回调 on_event(kind, payload)，推送节点/任务级事件（SSE 用）；
+      回调异常一律吞掉，绝不影响执行。
     - stats：{task_id: {"attempts": n, "seconds": x}}，attempts = 1 + retry 次数，
       供日志与评测脚本使用，merge 不展示。
+    - deadline_s：全局执行预算（秒，默认 45）；超时后未开始的任务直接 skipped。
     """
     node_map = node_map or NODE_MAP
     events = events if events is not None else []
+    t0 = time.time()
+    deadline_ts = t0 + deadline_s
+
+    def _emit(kind: str, payload: dict) -> None:
+        """安全触发事件回调：回调抛异常绝不影响主执行。"""
+        if on_event is None:
+            return
+        try:
+            on_event(kind, payload)
+        except Exception:  # noqa: BLE001
+            logger.warning("on_event 回调失败（忽略）", exc_info=True)
 
     if isinstance(plan, TaskPlan):
         user_goal = plan.user_goal
@@ -198,6 +219,9 @@ def execute_plan(plan, base_state: dict, node_map: dict | None = None, events: l
     tasks, fakes = _strip_fake_deps(tasks, events)
 
     layers = _build_layers(tasks)
+
+    # 事件 a：分层完成、即将执行前，把任务图推给前端（首帧，用于先渲染任务卡）
+    _emit("plan", {"tasks": [{"id": t["id"], "scene": t["scene"]} for t in tasks]})
 
     query = base_state.get("query", "")
     slots = base_state.get("slots") or {}
@@ -226,6 +250,8 @@ def execute_plan(plan, base_state: dict, node_map: dict | None = None, events: l
                 results.append({"scene": task["scene"], "task_id": task["id"],
                                 "status": "skipped", "reason": reason})
                 events.append((time.time(), task["id"], "skipped", reason))
+                # 事件 c：任务未执行（上游失败）→ 直接推 done/skipped
+                _emit("task_done", {"task_id": task["id"], "scene": task["scene"], "status": "skipped"})
             else:
                 to_run.append(task)
 
@@ -235,6 +261,16 @@ def execute_plan(plan, base_state: dict, node_map: dict | None = None, events: l
         with ThreadPoolExecutor(max_workers=min(5, len(to_run))) as pool:
             future_map = {}
             for task in to_run:
+                # 全局预算已用完：不再发起新任务，直接跳过（不阻塞返回）
+                if time.time() > deadline_ts:
+                    status[task["id"]] = "skipped"
+                    reason = "全局超时"
+                    failed.append({"task_id": task["id"], "scene": task["scene"], "reason": reason})
+                    results.append({"scene": task["scene"], "task_id": task["id"],
+                                    "status": "skipped", "reason": reason})
+                    events.append((time.time(), task["id"], "skipped", reason))
+                    _emit("task_done", {"task_id": task["id"], "scene": task["scene"], "status": "skipped"})
+                    continue
                 fn = node_map.get(task["scene"])
                 task_state = {
                     "query": query,
@@ -244,6 +280,7 @@ def execute_plan(plan, base_state: dict, node_map: dict | None = None, events: l
                     "depends_on": task.get("depends_on", []),
                     "task_id": task["id"],
                     "events": events,                   # 共享，run_scene_llm 往里写 retry
+                    "deadline_ts": deadline_ts,         # 全局截止时间，场景模型重试前自查
                 }
                 if fn is None:
                     # 未知 scene：直接记失败，不提交线程
@@ -253,7 +290,11 @@ def execute_plan(plan, base_state: dict, node_map: dict | None = None, events: l
                     results.append({"scene": task["scene"], "task_id": task["id"],
                                     "status": "failed", "reason": reason})
                     events.append((time.time(), task["id"], "failed", reason))
+                    # 事件 c：未知场景直接失败，也要让前端卡片收尾
+                    _emit("task_done", {"task_id": task["id"], "scene": task["scene"], "status": "failed"})
                     continue
+                # 事件 b：任务即将开始
+                _emit("task_start", {"task_id": task["id"], "scene": task["scene"]})
                 future_map[pool.submit(_run_one, fn, task_state, task, events)] = task
 
             for fut in as_completed(future_map):
@@ -271,20 +312,47 @@ def execute_plan(plan, base_state: dict, node_map: dict | None = None, events: l
                     status[task["id"]] = "success"
                     task_outputs[task["id"]] = {"scene": task["scene"], "data": tr.get("data", {})}
                     results.append({"scene": task["scene"], "task_id": task["id"], "data": tr.get("data", {})})
+                # 事件 c：任务结束（成功 / 失败）
+                _emit("task_done", {"task_id": task["id"], "scene": task["scene"], "status": status[task["id"]]})
 
     # stats：每任务 attempts（1 + retry 次数）与耗时（秒），供日志/评测用，merge 不展示。
     # skipped / 未知 scene 的任务没有 start 事件 → attempts=0, seconds=0.0。
     stats: dict = {}
+    # events 里既有 4 元组（start/retry/end），也有 dict（phase=usage），这里只按元组统计
+    tuple_events = [e for e in events if isinstance(e, tuple) and len(e) >= 4]
     for t in tasks:
         tid = t["id"]
-        retries = sum(1 for (_, tk, ph, _) in events if tk == tid and ph == "retry")
-        starts = [ts for (ts, tk, ph, _) in events if tk == tid and ph == "start"]
-        ends = [ts for (ts, tk, ph, _) in events if tk == tid and ph == "end"]
+        retries = sum(1 for (_, tk, ph, _) in tuple_events if tk == tid and ph == "retry")
+        starts = [ts for (ts, tk, ph, _) in tuple_events if tk == tid and ph == "start"]
+        ends = [ts for (ts, tk, ph, _) in tuple_events if tk == tid and ph == "end"]
         seconds = round(ends[-1] - starts[0], 3) if starts and ends else 0.0
-        stats[tid] = {"attempts": retries + (1 if starts else 0), "seconds": seconds}
+        stats[tid] = {
+            "attempts": retries + (1 if starts else 0),
+            "seconds": seconds,
+            "prompt_tokens": 0,
+            "completion_tokens": 0,
+        }
+
+    # 汇总 token：_common 每次成功调用写一条 phase=usage 的元组，详情在 info dict 里
+    usage_total = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0, "calls": 0}
+    for ev in events:
+        if not (isinstance(ev, tuple) and len(ev) >= 4 and ev[2] == "usage"):
+            continue
+        info = ev[3] if isinstance(ev[3], dict) else {}
+        pt = int(info.get("prompt_tokens") or 0)
+        ct = int(info.get("completion_tokens") or 0)
+        usage_total["prompt_tokens"] += pt
+        usage_total["completion_tokens"] += ct
+        usage_total["calls"] += 1
+        tid = ev[1]
+        if tid in stats:
+            stats[tid]["prompt_tokens"] += pt
+            stats[tid]["completion_tokens"] += ct
+    usage_total["total_tokens"] = usage_total["prompt_tokens"] + usage_total["completion_tokens"]
 
     return {
         "task_results": results, "task_outputs": task_outputs, "failed": failed, "stats": stats,
+        "usage_total": usage_total,
         # 回写降级后的真实 DAG（假依赖边已清空）与检出的假依赖清单，供 merge / 评测消费
         "plan": {"tasks": tasks, "user_goal": user_goal}, "fake_deps": fakes,
     }
@@ -292,4 +360,4 @@ def execute_plan(plan, base_state: dict, node_map: dict | None = None, events: l
 
 def executor_node(state: JuxuState) -> dict:
     """图节点包装：读 state["plan"]，执行后把结果写回 state。"""
-    return execute_plan(state.get("plan") or {}, state)
+    return execute_plan(state.get("plan") or {}, state, on_event=CURRENT_ON_EVENT.get())

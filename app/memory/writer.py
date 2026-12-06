@@ -9,7 +9,7 @@ import re
 
 from langchain_core.messages import HumanMessage, SystemMessage
 
-from app.llm import get_structured_llm, schema_hint
+from app.llm import get_structured_llm, schema_hint, take_parsed
 from app.memory import db
 from app.prompt_loader import load_prompt
 from app.schemas.memory import MemoryWrite
@@ -84,10 +84,14 @@ def extract_and_write(query: str, final_answer: str, scenes: list[str] | None = 
     try:
         db.init_db()
         llm = get_structured_llm(MemoryWrite, temperature=0)
-        mw: MemoryWrite = llm.invoke(_build_messages(query, final_answer or ""))
+        mw: MemoryWrite = take_parsed(llm.invoke(_build_messages(query, final_answer or "")))
 
         for p in mw.profile_updates or []:
             if not p.key or not p.value:
+                continue
+            # 用户否定/更正旧偏好 → 作废，不再重复写旧值
+            if p.value.strip() == "__CLEARED__":
+                db.deactivate_profile(p.key.strip())
                 continue
             if _looks_sensitive(p.key, p.value) or _looks_oneoff(p.key, p.value):
                 continue
@@ -95,6 +99,10 @@ def extract_and_write(query: str, final_answer: str, scenes: list[str] | None = 
 
         for f in mw.fact_updates or []:
             if not f.subject or not f.attr or not f.value:
+                continue
+            # 用户否定/更正旧事实（如「冰箱没牛奶了」）→ 作废
+            if f.value.strip() == "__CLEARED__":
+                db.deactivate_fact(f.subject.strip(), f.attr.strip())
                 continue
             blob = (f.subject, f.attr, f.value)
             if _looks_sensitive(*blob) or _looks_oneoff(*blob):

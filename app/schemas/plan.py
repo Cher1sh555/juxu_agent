@@ -27,9 +27,19 @@ class Task(BaseModel):
     reason: str = Field(description="为什么拆出这个任务、它要解决用户哪部分诉求")
 
 
+class Missing(BaseModel):
+    """缺信息项：blocking=True 时由 ask 节点先停下追问，用户补充后再继续执行。"""
+
+    task_id: str = Field(description="缺信息所属的任务 id，必须存在于 tasks 里")
+    field: str = Field(description="缺失的字段名，如 destination、departure_date")
+    question: str = Field(description="向用户提的一个问题，必须一句话问完")
+    blocking: bool = Field(default=False, description="为 True 时系统暂停执行、先追问")
+
+
 class TaskPlan(BaseModel):
     tasks: list[Task] = Field(description="拆解后的任务列表，1~5 个；id 必须互不相同")
     user_goal: str = Field(description="用一句话复述用户的真实目标，供 executor 对齐方向")
+    missing: list[Missing] = Field(default_factory=list, description="缺信息项，最多 1 条")
 
 
 def validate_dag(plan: TaskPlan) -> list[str]:
@@ -41,6 +51,8 @@ def validate_dag(plan: TaskPlan) -> list[str]:
     - depends_on 中的每个 id 都必须在本 plan 的 tasks 里存在（无悬空引用）
     - 不允许自依赖
     - 不允许成环
+    - missing 最多 1 条
+    - missing.task_id 必须存在于 tasks 里
     """
     errors: list[str] = []
     tasks = plan.tasks
@@ -67,6 +79,13 @@ def validate_dag(plan: TaskPlan) -> list[str]:
                 errors.append(f"任务 {t.id} 自依赖")
             elif dep not in id_set:
                 errors.append(f"任务 {t.id} 依赖了不存在的任务 id：{dep}")
+
+    # missing 校验：最多 1 条；task_id 必须存在于本 plan 里
+    if len(plan.missing) > 1:
+        errors.append(f"missing 最多 1 条，当前为 {len(plan.missing)}")
+    for m in plan.missing:
+        if m.task_id not in id_set:
+            errors.append(f"missing 指向了不存在的任务 id：{m.task_id}")
 
     # 环检测（Kahn 拓扑排序）——只在有效边上跑，避免上面已报错的边干扰
     indeg = {tid: 0 for tid in ids}

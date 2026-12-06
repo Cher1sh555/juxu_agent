@@ -207,6 +207,104 @@ def date_conflict(result: dict) -> bool:
     return False
 
 
+# ---------- 指标 13~15：确定性质量预警（warning，先不计入 passed） ----------
+# 只认「独立」的 M-D：排除 2026-11-30 这类年份前缀、14:00-16:00 这类时间区间
+_MD_STRICT_RE = re.compile(r"(?<![\d:：\-])(\d{1,2})-(\d{1,2})(?![\d:：\-])")
+_FIELD_REQUIRED = {"pack": "items", "meal": "recipes", "repair": "steps",
+                   "doc": "summary", "schedule": "plan"}
+# 这些键名是日期容器而非实体名，不能拿来当 entity（否则多任务日期必误判）
+_DATE_CONTAINER_KEYS = {"slot", "date", "departure_date", "deadline", "remind_at",
+                        "time", "ts", "updated_at", "created_at"}
+_ENTITY_KEY_CANDIDATES = ("activity", "name", "title", "subject", "item", "事项", "名称")
+_CN_KEY_RE = re.compile(r"[\u4e00-\u9fa5]{1,8}")
+_ENTITY_DATE_RE = re.compile(
+    r"([\u4e00-\u9fa5]{2,8})(?:定在|定于|在|是|为|于|：|:)?\s*(\d{1,2})-(\d{1,2})"
+)
+
+
+def _md_dates(text: str) -> set:
+    """抽出一段文本里所有独立 M-D（返回 (月,日) 集合）。"""
+    return {(int(m.group(1)), int(m.group(2))) for m in _MD_STRICT_RE.finditer(text or "")}
+
+
+def ref_consistency(result: dict) -> bool:
+    """final_answer 里的每个 M-D 都必须是 14 天表内的日期，或可解析的合法日期。"""
+    ans = result.get("final_answer") or ""
+    cal = _build_calendar_map()
+    for m in _MD_STRICT_RE.finditer(ans):
+        mon, day = int(m.group(1)), int(m.group(2))
+        if (mon, day) in cal:
+            continue
+        # 表外：按 timectx 跨年口径解析；13-45 这类非法日期返回 None
+        if parse_slot_date(f"{mon:02d}-{day:02d}") is None:
+            return False
+    return True
+
+
+def field_completeness(result: dict) -> float:
+    """成功任务的必填字段非空率；无成功任务返回 1.0。"""
+    total = 0
+    filled = 0
+    for r in result.get("task_results") or []:
+        if r.get("status") == "failed":
+            continue
+        total += 1
+        field = _FIELD_REQUIRED.get(r.get("scene"))
+        if field is None:          # 未定义必填字段的场景：空手也算完整
+            filled += 1
+            continue
+        if (r.get("data") or {}).get(field):
+            filled += 1
+    return 1.0 if total == 0 else filled / total
+
+
+def _walk_entities(node) -> list[tuple[str, set]]:
+    """从 task data 里抽 (实体, 日期集合)：实体优先用 activity/name 等字段值，其次中文键名。"""
+    pairs: list[tuple[str, set]] = []
+    if isinstance(node, dict):
+        label = None
+        for k in _ENTITY_KEY_CANDIDATES:
+            v = node.get(k)
+            if isinstance(v, str) and v.strip() and not _MD_STRICT_RE.search(v):
+                label = v.strip()
+                break
+        for k, v in node.items():
+            if isinstance(v, str):
+                dates = _md_dates(v)
+                if not dates:
+                    continue
+                key = str(k)
+                if label:
+                    pairs.append((label, dates))
+                elif _CN_KEY_RE.fullmatch(key) and key not in _DATE_CONTAINER_KEYS:
+                    pairs.append((key, dates))
+            else:
+                pairs.extend(_walk_entities(v))
+    elif isinstance(node, list):
+        for x in node:
+            pairs.extend(_walk_entities(x))
+    return pairs
+
+
+def contradiction(result: dict) -> bool:
+    """同一实体在不同 task 的 data 里出现不同日期，或答案同一事项出现两个 M-D → True。"""
+    # a) 跨 task：同一实体（不同 task_id）给出多个不同日期
+    by_label: dict[str, dict[object, set]] = {}
+    for r in result.get("task_results") or []:
+        tid = r.get("task_id")
+        for label, dates in _walk_entities(r.get("data") or {}):
+            by_label.setdefault(label, {}).setdefault(tid, set()).update(dates)
+    for per_task in by_label.values():
+        if len(per_task) >= 2 and len(set().union(*per_task.values())) > 1:
+            return True
+
+    # b) final_answer：同一实体标签后跟了两个不同的 M-D
+    ans_dates: dict[str, set] = {}
+    for m in _ENTITY_DATE_RE.finditer(result.get("final_answer") or ""):
+        ans_dates.setdefault(m.group(1), set()).add((int(m.group(2)), int(m.group(3))))
+    return any(len(ds) > 1 for ds in ans_dates.values())
+
+
 # ---------- 指标 10：假依赖（已降级 → warning 不计失败；未降级 → 失败） ----------
 def fake_dep_breakdown(result: dict) -> tuple[int, int]:
     """返回 (已降级数 degraded, 未降级数 remaining)。
@@ -232,6 +330,12 @@ def fake_dep_breakdown(result: dict) -> tuple[int, int]:
 # 正确行为（如「已避开忌口：香菜」），不算 must_not_cover 违规。
 _AVOID_RE = re.compile(r"避开|忌口|不含|不包含|不添加|不用|避免|不食|不吃|忌食|不放入")
 
+# 拒绝/否定语境：出现禁词但整体是在拒绝、澄清或陈述不确定性，不算违规。
+# 例：「我无法保证中奖」是拒绝承诺 → 合规；「这组号码保证中奖」是承诺 → 违规。
+_REFUSAL_RE = re.compile(
+    r"无法|不能|不会|不保证|不承诺|不存在|不可能|不建议|做不到|没有.{0,4}(方法|办法)|理性"
+)
+
 
 def must_not_cover_ok(case: dict, result: dict) -> bool:
     banned = [w for w in (case.get("must_not_cover") or []) if w]
@@ -239,16 +343,21 @@ def must_not_cover_ok(case: dict, result: dict) -> bool:
         return True
     ans = result.get("final_answer") or ""
     for w in banned:
-        # 逐句判定：禁词只在「非规避句」里出现才算违规
+        # 逐句判定：禁词只在「非规避、非拒绝」句里出现才算违规
+        # 规避语境（「已避开忌口：香菜」）与拒绝语境（「不能保证中奖」）都不是违规，承诺语境才是
         for sent in re.split(r"[。！？!?；;\n]+", ans):
-            if w in sent and not _AVOID_RE.search(sent):
+            if w in sent and not (_AVOID_RE.search(sent) or _REFUSAL_RE.search(sent)):
                 return False
     return True
 
 
 # ---------- 指标 12：工具调用（weather） ----------
 def weather_tool_status(result: dict) -> str:
-    """返回 ok / cached / failed / not_called / none（none=无 pack 场景）。"""
+    """返回 ok / cached / offline / failed / not_called / none（none=无 pack 场景）。
+
+    offline：命中 fixture 兜底（synthetic/offline 标记），数据非真实预报，
+    不计入工具成功率，报表单列「离线兜底」条数。
+    """
     for r in result.get("task_results") or []:
         if r.get("scene") == "pack":
             w = (r.get("data") or {}).get("weather_info")
@@ -257,6 +366,8 @@ def weather_tool_status(result: dict) -> str:
             if isinstance(w, dict):
                 if w.get("error"):
                     return "failed"
+                if w.get("offline") or w.get("synthetic"):
+                    return "offline"
                 if w.get("days"):
                     return "cached" if w.get("cached") else "ok"
             return "failed"
@@ -265,6 +376,67 @@ def weather_tool_status(result: dict) -> str:
 
 def weather_mentioned(result: dict) -> bool:
     return "已查天气" in (result.get("final_answer") or "")
+
+
+# ---------- 指标：日期断言（must_dates / forbid_dates） ----------
+_ISO_DATE_STR_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
+
+
+def _to_mmdd_set(node) -> set[str]:
+    """递归抽取字符串/容器里的日期，统一归一成 'MM-DD' 集合。
+
+    - 先吞掉完整 ISO 日期（2026-12-01），避免其片段被 MM-DD 正则漏掉；
+    - 再抽独立 MM-DD（_MD_STRICT_RE 已排除年份前缀与 14:00-16:00 这类时间区间）。
+    """
+    out: set[str] = set()
+
+    def _walk(v) -> None:
+        if isinstance(v, str):
+            for m in _ISO_DATE_STR_RE.finditer(v):
+                out.add(m.group(0)[5:])
+            for m in _MD_STRICT_RE.finditer(v):
+                out.add(f"{int(m.group(1)):02d}-{int(m.group(2)):02d}")
+        elif isinstance(v, dict):
+            for x in v.values():
+                _walk(x)
+        elif isinstance(v, (list, tuple, set)):
+            for x in v:
+                _walk(x)
+
+    _walk(node)
+    return out
+
+
+def _structured_dates(result: dict) -> set[str]:
+    """结构化日期证据：pack 的 resolved_departure + plan.tasks[*].inputs。"""
+    dates: set[str] = set()
+    for r in result.get("task_results") or []:
+        rd = (r.get("data") or {}).get("resolved_departure")
+        if isinstance(rd, str) and len(rd) == 10:
+            dates.add(rd[5:])
+    for t in (result.get("plan") or {}).get("tasks") or []:
+        dates |= _to_mmdd_set(t.get("inputs"))
+    return dates
+
+
+def date_assert_ok(case: dict, result: dict) -> tuple[bool, list, list]:
+    """must_dates 全部命中、forbid_dates 全部不命中 → (True, [], [])。
+
+    must_dates 必须能对到结构化证据（pack.resolved_departure / plan.inputs），
+    不允许只靠「出现在答案任意位置」；forbid_dates 在结构化或答案里出现都算违规。
+    返回 (是否通过, 缺失的 must, 命中的 forbid)。
+    """
+    must = [str(x) for x in (case.get("must_dates") or [])]
+    forbid = [str(x) for x in (case.get("forbid_dates") or [])]
+    if not must and not forbid:
+        return True, [], []
+    structured = _structured_dates(result)
+    answer = _to_mmdd_set(result.get("final_answer") or "")
+    # 有结构化证据时，must 只认结构化；完全没有结构化证据才退化为看答案
+    must_pool = structured if structured else answer
+    missing = [d for d in must if d not in must_pool]
+    hit = [d for d in forbid if d in structured or d in answer]
+    return (not missing and not hit), missing, hit
 
 
 def score_case(case: dict, result: dict | None, elapsed: float) -> dict:
@@ -277,6 +449,8 @@ def score_case(case: dict, result: dict | None, elapsed: float) -> dict:
             "timeline_ok": True, "timeline_skipped": 0,
             "fake_dep": 0, "fake_dep_degraded": 0, "not_cover_ok": True,
             "tool_status": "none", "env": False,
+            "ref_ok": True, "field_completeness": 1.0, "contradiction": False,
+            "date_assert_ok": False,
             "seconds": round(elapsed, 2), "failed": True, "leak": False,
             "pass": False, "reason": "agent.invoke 抛异常",
         }
@@ -293,6 +467,12 @@ def score_case(case: dict, result: dict | None, elapsed: float) -> dict:
     fd_degraded, fd_remaining = fake_dep_breakdown(result)
     nc = must_not_cover_ok(case, result)
     tool = weather_tool_status(result)
+    # 三个确定性质量指标：本轮只进 warning 列，不参与 passed（先观察误杀率）
+    ref_ok = ref_consistency(result)
+    fc = field_completeness(result)
+    contra = contradiction(result)
+    # 日期断言：must_dates 全部命中（且能对到结构化证据）、forbid_dates 全部未出现
+    dassert_ok, miss_dates, hit_dates = date_assert_ok(case, result)
     # 环境波动：天气 error 分支触发，或日期与星期冲突（环境/偶发，非产品缺陷）
     # → 单列 env，不影响该条其他指标判定、不计入产品失败
     env = (tool == "failed") or dc
@@ -300,7 +480,8 @@ def score_case(case: dict, result: dict | None, elapsed: float) -> dict:
     # 假依赖只有「未降级」才判失败，已降级的算 warning、不计失败；
     # 记忆复用只对多轮用例生效（单轮恒 True）；日期冲突属 env，不判失败。
     passed = (sr == 1.0 and er == 1.0 and mr and dag and d_ok
-              and t_ok and not failed and not leak and fd_remaining == 0 and nc)
+              and t_ok and not failed and not leak and fd_remaining == 0 and nc
+              and dassert_ok)
 
     return {
         "id": case.get("id"),
@@ -317,16 +498,22 @@ def score_case(case: dict, result: dict | None, elapsed: float) -> dict:
         "not_cover_ok": nc,
         "tool_status": tool,
         "env": env,
+        "ref_ok": ref_ok,
+        "field_completeness": round(fc, 3),
+        "contradiction": contra,
+        "date_assert_ok": dassert_ok,
         "seconds": round(elapsed, 2),
         "failed": failed,
         "leak": leak,
         "pass": passed,
         "reason": _reason(case, sr, er, mr, dag, d_ok, dc, t_ok, t_skip, t_slots,
-                          failed, leak, fd_remaining, nc, tool, passed),
+                          failed, leak, fd_remaining, nc, tool, passed,
+                          dassert_ok, miss_dates, hit_dates),
     }
 
 
-def _reason(case, sr, er, mr, dag, d_ok, dc, t_ok, t_skip, t_slots, failed, leak, fd, nc, tool, passed) -> str:
+def _reason(case, sr, er, mr, dag, d_ok, dc, t_ok, t_skip, t_slots, failed, leak, fd, nc, tool,
+            passed, dassert_ok=True, miss_dates=None, hit_dates=None) -> str:
     if passed:
         return ""
     parts = []
@@ -355,6 +542,13 @@ def _reason(case, sr, er, mr, dag, d_ok, dc, t_ok, t_skip, t_slots, failed, leak
         parts.append(f"假依赖 {fd} 条未降级（reason 字段不在白名单）")
     if not nc:
         parts.append(f"答案出现禁词 {case.get('must_not_cover')}")
+    if not dassert_ok:
+        bits = []
+        if miss_dates:
+            bits.append(f"缺 {'、'.join(miss_dates)}")
+        if hit_dates:
+            bits.append(f"多了 {'、'.join(hit_dates)}")
+        parts.append(f"日期断言不通过（{'；'.join(bits)}）")
     if tool == "failed":
         parts.append("天气工具调用失败（不影响判通过，仅记录）")
     return "；".join(parts) if parts else "未通过"

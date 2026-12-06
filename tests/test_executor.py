@@ -393,3 +393,18 @@ def test_m_same_source_weather_dep_kept():
     by_id = {t["id"]: t for t in out["plan"]["tasks"]}
     assert by_id["t2"]["depends_on"] == ["t1"]        # 合法依赖边保留
     assert not any("same_source" in label for _t, _d, label in out["fake_deps"])
+
+
+# ---- n) 全局超时：预算已用完时不再启动任务，直接 skipped ----
+def test_n_global_deadline_skips_tasks():
+    called = []
+    plan = _plan([Task(id="t1", scene="pack", depends_on=[], inputs={}, reason="定行李")])
+    out = execute_plan(
+        plan, {"query": "x", "slots": {}},
+        node_map={"pack": lambda s: called.append(1) or _ok("pack", {})},
+        deadline_s=-1,          # 预算立即耗尽
+    )
+    assert not called, "超时后不得再执行任务"
+    row = out["task_results"][0]
+    assert row["status"] == "skipped"
+    assert row["reason"] == "全局超时"

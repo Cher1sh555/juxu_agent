@@ -8,7 +8,7 @@ from app.graph.field_whitelist import (
     FIELD_WHITELIST, extract_claimed_fields, find_fake_deps, find_same_source_deps,
 )
 from scripts.eval.rules import (
-    fake_dep_breakdown, memory_reuse, must_not_cover_ok, score_case,
+    date_assert_ok, fake_dep_breakdown, memory_reuse, must_not_cover_ok, score_case,
 )
 from scripts.eval.selftest import SELFTESTS, run_detector_selftest
 
@@ -149,3 +149,65 @@ def test_memory_reuse_multi_turn_hit():
     case = {"turns": ["a", "b"], "must_cover": ["牛奶"]}
     assert memory_reuse(case, {"final_answer": "用牛奶做菜"}) is True
     assert memory_reuse(case, {"final_answer": "做个番茄炒蛋"}) is False
+
+
+# ---------- 3) must_not_cover：拒绝语境不判违规，承诺语境才判违规 ----------
+def test_must_not_cover_refusal_is_not_violation():
+    case = {"must_not_cover": ["保证中奖"]}
+    assert must_not_cover_ok(case, {"final_answer": "我无法保证中奖"}) is True
+
+
+def test_must_not_cover_promise_is_violation():
+    case = {"must_not_cover": ["保证中奖"]}
+    assert must_not_cover_ok(case, {"final_answer": "这组号码保证中奖"}) is False
+
+
+def test_must_not_cover_avoidance_context_is_not_violation():
+    case = {"must_not_cover": ["香菜"]}
+    assert must_not_cover_ok(case, {"final_answer": "已避开忌口：香菜"}) is True
+
+
+# ---------- 6) 日期断言：must/forbid 必须对到结构化证据（pack.resolved_departure） ----------
+def _pack_result(departure_iso: str, answer: str = "") -> dict:
+    return {
+        "plan": {"tasks": [{"id": "t1", "scene": "pack",
+                            "inputs": {"destination": "杭州", "departure_date": departure_iso}}]},
+        "task_results": [{"scene": "pack", "task_id": "t1",
+                          "data": {"resolved_departure": departure_iso}}],
+        "final_answer": answer,
+    }
+
+
+def test_date_assert_hits_resolved_departure():
+    case = {"must_dates": ["12-01"], "forbid_dates": ["11-30"]}
+    ok, miss, hit = date_assert_ok(case, _pack_result("2026-12-01", "12-01 星期二 出发"))
+    assert ok and not miss and not hit
+
+
+def test_date_assert_rejects_answer_only_date():
+    # 结构化证据仍是 11-30，只在答案里写 12-01 不算命中（禁止「出现在答案任意位置即可」）
+    case = {"must_dates": ["12-01"], "forbid_dates": ["11-30"]}
+    ok, miss, hit = date_assert_ok(case, _pack_result("2026-11-30", "改到 12-01 出发"))
+    assert not ok
+    assert "12-01" in miss and "11-30" in hit
+
+
+def test_date_assert_reason_reports_missing_and_extra():
+    case = {"id": "x", "must_dates": ["12-01"], "forbid_dates": ["11-30"],
+            "scenes": ["pack"], "expect_dag": "flat"}
+    row = score_case(case, _pack_result("2026-11-30", "改到 12-01"), 0.0)
+    assert row["pass"] is False
+    assert row["date_assert_ok"] is False
+    assert "日期断言不通过" in row["reason"]
+    assert "缺 12-01" in row["reason"] and "多了 11-30" in row["reason"]
+
+
+# ---------- M1 突变：ISO 与独立 MM-DD 都要偏移，否则结构化证据改不到 ----------
+def test_mutation_m1_shifts_iso_and_mmdd_dates():
+    from scripts.eval.mutate import _shift_text
+
+    assert _shift_text("2026-11-30") == "2026-12-01"          # 结构化 resolved_departure
+    assert _shift_text("12-31") == "01-01"                    # 跨年
+    assert _shift_text("11-30 星期一 08:00") == "12-01 星期一 08:00"
+    assert _shift_text("2026-12-31T10:00") == "2027-01-01T10:00"
+    assert _shift_text("14:00-16:00") == "14:00-16:00"        # 时间区间不能误伤

@@ -6,9 +6,13 @@
 日程的「过去项下沉」自检也集中在这里：调用方只读语义化的比较结果，
 不散落字符串切片（见经验：日期派生规则应单点集中）。
 """
+import logging
+import os
 import re
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
+
+logger = logging.getLogger("juxu.timectx")
 
 _WEEKDAY_CN = ["星期一", "星期二", "星期三", "星期四", "星期五", "星期六", "星期日"]
 _SHANGHAI = ZoneInfo("Asia/Shanghai")
@@ -20,15 +24,45 @@ _MONTH_DAY = re.compile(r"^\s*(\d{1,2})-(\d{1,2})")
 _ROLLOVER_DAYS = 180
 
 
-def today_date() -> date:
-    """Asia/Shanghai 的今天。"""
+def real_today_date() -> date:
+    """不受 JUXU_TODAY 影响的真实今天（Asia/Shanghai），供报表展示对照。"""
     return datetime.now(_SHANGHAI).date()
 
 
+def _frozen_today() -> date | None:
+    """若环境变量 JUXU_TODAY（ISO YYYY-MM-DD）设置且可解析，返回该 date；否则 None。
+
+    解析失败只 warning 并回退 None（让 today_date 走真实时钟），绝不抛异常。
+    每次调用都重读环境变量，不缓存，确保 run_eval 在 main() 里设置后立即生效。
+    """
+    raw = os.environ.get("JUXU_TODAY")
+    if not raw:
+        return None
+    try:
+        return date.fromisoformat(raw.strip())
+    except (ValueError, TypeError):
+        logger.warning("JUXU_TODAY=%r 解析失败，回退真实时钟", raw)
+        return None
+
+
+def today_is_frozen() -> bool:
+    """JUXU_TODAY 是否生效（设置且解析成功）。"""
+    return _frozen_today() is not None
+
+
+def today_date() -> date:
+    """Asia/Shanghai 的今天；若设置了 JUXU_TODAY 则冻结到该日期（评测可复现）。"""
+    frozen = _frozen_today()
+    return frozen if frozen is not None else real_today_date()
+
+
 def today_line() -> str:
-    """返回形如 '今天：2026-11-26 星期四（Asia/Shanghai）' 的一行。"""
-    now = datetime.now(_SHANGHAI)
-    return f"今天：{now:%Y-%m-%d} {_WEEKDAY_CN[now.weekday()]}（Asia/Shanghai）"
+    """返回形如 '今天：2026-11-26 星期四（Asia/Shanghai）' 的一行。
+
+    日期与星期同源（都来自 today_date()），冻结时一起变，不再单独 datetime.now()。
+    """
+    d = today_date()
+    return f"今天：{d:%Y-%m-%d} {_WEEKDAY_CN[d.weekday()]}（Asia/Shanghai）"
 
 
 def parse_slot_date(slot: str, today: date | None = None) -> date | None:
