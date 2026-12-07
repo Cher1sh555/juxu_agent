@@ -21,6 +21,13 @@ class Settings:
         self.embed_model: str = os.getenv("EMBED_MODEL", "")
         self.rag_top_k: int = int(os.getenv("RAG_TOP_K", "4"))
 
+        # 视觉模型（可选）：配置后上传图片会自动转成文字描述，主模型才能"读到"图。
+        # 留空则只标记"图片未解析"，并在提问时明确拒绝猜测图片内容。
+        self.vision_base_url: str = os.getenv("VISION_BASE_URL", "")
+        self.vision_api_key: str = os.getenv("VISION_API_KEY", "")
+        self.vision_model: str = os.getenv("VISION_MODEL", "")
+        self.vision_timeout: float = float(os.getenv("VISION_TIMEOUT", "20"))
+
         self.data_dir: Path = BASE_DIR / "data"
         self.knowledge_dir: Path = self.data_dir / "knowledge"
         self.index_dir: Path = self.data_dir / "index"
