@@ -611,12 +611,362 @@
     .msg.user .bubble { max-width: 86%; }
   }
   /* ===== Swiss 覆盖层结束 ===== */
+
+  /* ===================================================================
+     侧边栏布局 · 会话区 + 内容库（本段为新增，不改消息流内部样式）
+     原则：1px 细线分隔、无投影、无渐变、圆角 ≤ 8px
+     =================================================================== */
+  body { overflow: hidden; }
+  .app { display: flex; height: 100vh; overflow: hidden; }
+  .shell {
+    width: auto;
+    max-width: none;
+    min-height: 0;
+    height: 100vh;
+    margin: 0;
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    border-inline: 0;
+  }
+  .shell > .site-header,
+  .shell > .composer { flex: none; }
+  .shell > #log { min-height: 0; }
+
+  .sidebar {
+    flex: none;
+    width: 264px;
+    height: 100vh;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    padding: 16px 14px 12px;
+    border-right: 1px solid var(--hairline);
+    background: var(--color-background);
+  }
+  /* 只让列表区滚动：新对话按钮与底部入口常驻可见 */
+  .sb-scroll {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+  }
+  .sb-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  .sb-brand { font-size: 15px; font-weight: 700; letter-spacing: .02em; color: var(--ink); }
+  .sb-textbtn {
+    padding: 2px 0;
+    border: 0;
+    background: none;
+    font: inherit;
+    font-size: 12px;
+    color: var(--color-muted-foreground);
+    cursor: pointer;
+  }
+  .sb-textbtn:hover { color: var(--color-primary); }
+  .sb-new {
+    width: 100%;
+    margin: 14px 0 10px;
+    padding: 9px 12px;
+    border: 1px solid var(--color-primary);
+    border-radius: 8px;
+    background: none;
+    font: inherit;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--color-primary);
+    cursor: pointer;
+    transition: background-color 160ms var(--ease);
+  }
+  .sb-new:hover { background: var(--color-primary-soft); }
+  .sb-search input {
+    width: 100%;
+    padding: 8px 10px;
+    border: 1px solid var(--hairline);
+    border-radius: 8px;
+    background: transparent;
+    font: inherit;
+    font-size: 13px;
+    color: var(--ink);
+    outline: none;
+  }
+  .sb-search input::placeholder { color: var(--color-muted-foreground); }
+  .sb-search input:focus { border-color: var(--color-primary); }
+  .sb-section { margin-top: 18px; }
+  .sb-title {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin: 0 0 8px;
+    font-size: 12px;
+    font-weight: 600;
+    letter-spacing: .08em;
+    color: rgba(11, 31, 28, .55);
+    cursor: pointer;
+    user-select: none;
+  }
+  .sb-count { font-weight: 400; letter-spacing: .02em; color: var(--color-muted-foreground); }
+  .sb-title > span:first-child { margin-right: auto; }
+  .sb-arrow { margin-left: 6px; font-size: 10px; line-height: 1; }
+  .sb-list { display: grid; gap: 2px; }
+  .sb-list.is-hidden { display: none; }
+  .sb-empty { margin: 2px 0 0; font-size: 12px; color: var(--color-muted-foreground); }
+  .sb-item {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    padding: 8px 8px 8px 10px;
+    border: 0;
+    border-radius: 6px;
+    background: none;
+    font: inherit;
+    font-size: 13px;
+    color: var(--ink);
+    text-align: left;
+    cursor: pointer;
+  }
+  .sb-item:hover { background: rgba(227, 235, 233, .4); }
+  .sb-item.is-active::before {
+    content: '';
+    position: absolute;
+    left: 0;
+    top: 6px;
+    bottom: 6px;
+    width: 2px;
+    background: var(--color-primary);
+  }
+  .sb-item-title {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .sb-item-scenes { flex: none; font-size: 11px; letter-spacing: .04em; opacity: .75; }
+  .sb-more {
+    margin-top: 4px;
+    padding: 6px 10px;
+    border: 0;
+    border-radius: 6px;
+    background: none;
+    font: inherit;
+    font-size: 12px;
+    color: var(--color-muted-foreground);
+    cursor: pointer;
+    text-align: left;
+  }
+  .sb-more:hover { color: var(--color-primary); }
+  .sb-grid {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 10px;
+    margin: 4px 0 2px;
+  }
+  .sb-grid.is-hidden { display: none; }
+  .lib-card {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 4px;
+    border: 0;
+    border-radius: 6px;
+    background: none;
+    font: inherit;
+    cursor: pointer;
+    transition: background-color 160ms var(--ease);
+  }
+  .lib-card:hover { background: rgba(227, 235, 233, .2); }
+  .lib-thumb {
+    display: grid;
+    place-items: center;
+    width: 48px;
+    height: 48px;
+    overflow: hidden;
+    border-radius: 6px;
+    background: var(--hairline);
+    font-size: 14px;
+    color: var(--color-muted-foreground);
+  }
+  .lib-thumb img { display: block; width: 100%; height: 100%; object-fit: cover; }
+  .lib-name {
+    display: -webkit-box;
+    max-width: 100%;
+    overflow: hidden;
+    font-size: 11px;
+    line-height: 1.3;
+    color: var(--ink);
+    text-align: center;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+  }
+  .lib-card.is-active .lib-thumb { outline: 1px solid var(--color-primary); }
+  .lib-card.is-active .lib-name { color: var(--color-primary); }
+  .sb-foot { margin-top: auto; padding-top: 12px; border-top: 1px solid var(--hairline); }
+
+  /* 详情视图 */
+  .shell.is-detail #log,
+  .shell.is-detail .composer { display: none; }
+  .detail {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 24px var(--space-lg) 40px;
+  }
+  .detail[hidden] { display: none; }
+  .detail-head { display: flex; align-items: center; gap: 12px; margin-bottom: 18px; }
+  .detail-back {
+    padding: 4px 0;
+    border: 0;
+    background: none;
+    font: inherit;
+    font-size: 13px;
+    color: var(--color-primary);
+    cursor: pointer;
+  }
+  .detail-head h2 { margin: 0; font-size: 22px; font-weight: 700; color: var(--ink); }
+  .detail-figure {
+    display: grid;
+    place-items: center;
+    width: 100%;
+    max-width: 512px;
+    aspect-ratio: 1 / 1;
+    margin: 0 0 16px;
+    overflow: hidden;
+    border-radius: 8px;
+    background: var(--hairline);
+  }
+  .detail-figure img { display: block; width: 100%; height: 100%; object-fit: cover; }
+  .detail-meta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 14px;
+    margin-bottom: 6px;
+    font-size: 13px;
+    color: var(--color-muted-foreground);
+  }
+  .detail-tag {
+    padding: 2px 8px;
+    border: 1px solid var(--hairline);
+    border-radius: 6px;
+    font-size: 12px;
+    color: var(--color-muted-foreground);
+  }
+  .detail-sec { margin-top: 18px; }
+  .detail-sec h3 { margin: 0 0 8px; font-size: 13px; letter-spacing: .06em; color: var(--ink); }
+  .detail-sec p { margin: 0; font-size: 14px; color: var(--color-muted-foreground); }
+  .step-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 10px 0;
+    border-top: 1px solid var(--hairline);
+    font-size: 13px;
+    color: var(--color-muted-foreground);
+  }
+  .step-num { width: 18px; font-size: 11px; color: var(--color-muted-foreground); }
+
+  /* 会话切换提示 */
+  .switch-notice {
+    margin: 0 0 4px;
+    padding: 8px 0 8px 10px;
+    border-left: 2px solid var(--color-primary);
+    font-size: 12px;
+    color: var(--color-muted-foreground);
+  }
+
+  /* 抽屉与汉堡 */
+  .drawer-toggle { display: none; }
+  .sidebar-backdrop { display: none; }
+
+  @media (max-width: 1099px) {
+    .drawer-toggle {
+      display: grid;
+      place-items: center;
+      flex: none;
+      width: 34px;
+      height: 34px;
+      margin-right: 2px;
+      border: 1px solid var(--hairline);
+      border-radius: 8px;
+      background: none;
+      color: var(--ink);
+      cursor: pointer;
+    }
+    .sidebar {
+      position: fixed;
+      left: 0;
+      top: 0;
+      bottom: 0;
+      z-index: 30;
+      transform: translateX(-100%);
+      transition: transform 220ms var(--ease);
+    }
+    .sidebar.is-open { transform: none; }
+    .sidebar-backdrop {
+      display: block;
+      position: fixed;
+      inset: 0;
+      z-index: 29;
+      background: rgba(11, 31, 28, .32);
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 220ms var(--ease);
+    }
+    .sidebar-backdrop.is-open { opacity: 1; pointer-events: auto; }
+  }
+
+  @media (prefers-color-scheme: dark) {
+    .sb-title { color: rgba(240, 253, 250, .6); }
+  }
 </style>
 </head>
 <body>
-<div class="shell">
+<div class="sidebar-backdrop" id="sidebarBackdrop"></div>
+<div class="app">
+  <aside class="sidebar" id="sidebar" aria-label="侧边栏">
+    <div class="sb-top">
+      <span class="sb-brand">居序</span>
+      <button type="button" class="sb-textbtn" id="memoryBtn">记忆</button>
+    </div>
+    <button type="button" class="sb-new" id="newChatBtn">＋ 新对话</button>
+    <div class="sb-search">
+      <input id="sessionSearch" type="search" placeholder="搜索会话" aria-label="搜索会话" />
+    </div>
+    <div class="sb-scroll">
+    <section class="sb-section">
+      <h3 class="sb-title" data-target="pinnedList"><span>置顶</span><span class="sb-arrow">▾</span></h3>
+      <div class="sb-list" id="pinnedList"></div>
+    </section>
+    <section class="sb-section">
+      <h3 class="sb-title" data-target="recentList"><span>最近</span><span class="sb-arrow">▾</span></h3>
+      <div class="sb-list" id="recentList"></div>
+      <button type="button" class="sb-more" id="moreSessions" hidden></button>
+    </section>
+    <section class="sb-section">
+      <h3 class="sb-title" data-target="recipeGrid"><span>食谱</span><span class="sb-count">12 道</span><span class="sb-arrow">▾</span></h3>
+      <div class="sb-grid" id="recipeGrid"></div>
+    </section>
+    <section class="sb-section">
+      <h3 class="sb-title" data-target="repairGrid"><span>家电自查</span><span class="sb-count">8 类</span><span class="sb-arrow">▸</span></h3>
+      <div class="sb-grid is-hidden" id="repairGrid"></div>
+    </section>
+    </div>
+    <div class="sb-foot">
+      <button type="button" class="sb-textbtn" id="settingsBtn">记忆 · 设置</button>
+    </div>
+  </aside>
+
+  <div class="shell">
   <header class="site-header">
     <div class="brand">
+      <button type="button" class="drawer-toggle" id="drawerToggle" aria-label="打开侧栏" aria-expanded="false">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+             stroke-width="1.6" stroke-linecap="round" aria-hidden="true">
+          <path d="M4 7h16M4 12h16M4 17h16" />
+        </svg>
+      </button>
       <span class="brand-mark">
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor"
              stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -663,9 +1013,38 @@
     </div>
     <p class="hint">Enter 发送 · Shift+Enter 换行</p>
   </div>
+
+  <section class="detail" id="detail" hidden></section>
+  </div>
 </div>
 
 <script>
+const RECIPES = [
+  {id:"tomato-egg",     name:"番茄炒蛋",  time:10, level:"简单", tags:["家常","快手"]},
+  {id:"braised-pork",   name:"红烧肉",    time:70, level:"中等", tags:["硬菜","宴客"]},
+  {id:"pepper-pork",    name:"青椒肉丝",  time:15, level:"简单", tags:["家常","下饭"]},
+  {id:"kungpao-chicken",name:"宫保鸡丁",  time:20, level:"中等", tags:["川菜","下饭"]},
+  {id:"mapo-tofu",      name:"麻婆豆腐",  time:15, level:"简单", tags:["川菜","素食"]},
+  {id:"cola-wings",     name:"可乐鸡翅",  time:25, level:"简单", tags:["快手","小孩爱吃"]},
+  {id:"potato-shred",   name:"酸辣土豆丝",time:12, level:"简单", tags:["快手","素菜"]},
+  {id:"tomato-beef",    name:"西红柿牛腩",time:90, level:"中等", tags:["炖菜","暖胃"]},
+  {id:"garlic-broccoli",name:"蒜蓉西兰花",time:10, level:"简单", tags:["素菜","低脂"]},
+  {id:"egg-fried-rice", name:"蛋炒饭",    time:10, level:"简单", tags:["主食","快手"]},
+  {id:"seaweed-soup",   name:"紫菜蛋花汤",time:8,  level:"简单", tags:["汤品","快手"]},
+  {id:"cucumber-salad", name:"凉拌黄瓜",  time:8,  level:"简单", tags:["凉菜","解腻"]}
+];
+
+const APPLIANCES = [
+  {id:"socket",  name:"插座跳闸", symptom:"插上就跳、面板发烫", steps:4},
+  {id:"faucet",  name:"水龙头漏水", symptom:"关不严、滴答不停", steps:3},
+  {id:"drain",   name:"下水道返味", symptom:"地漏返臭、排水变慢", steps:4},
+  {id:"toilet",  name:"马桶堵塞", symptom:"水位上涨、冲不下去", steps:4},
+  {id:"aircon",  name:"空调不制冷", symptom:"出风不凉、吹热风", steps:5},
+  {id:"fridge",  name:"冰箱不制冷", symptom:"冷藏室变温、结霜", steps:4},
+  {id:"washer",  name:"洗衣机不脱水", symptom:"报错停机、桶内有水", steps:5},
+  {id:"router",  name:"路由器断网", symptom:"灯闪红、连不上网", steps:4}
+];
+
 const log = document.getElementById('log');
 const q = document.getElementById('q');
 const btn = document.getElementById('send');
@@ -976,6 +1355,7 @@ async function send() {
           if (obj.session_id) localStorage.setItem('juxu_session_id', obj.session_id);
           clearTyping();
           addBot(obj.intents || [], obj.answer || '');
+          upsertSession(text, obj.intents || []);
           finished = true; // final 已是最后一帧：本帧立即停止读，按钮马上解锁
         } else if (ev === 'error') {
           clearTyping();
@@ -1015,6 +1395,307 @@ btn.onclick = send;
 q.addEventListener('keydown', e => {
   if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); }
 });
+
+/* ===== 侧边栏：会话区 + 内容库（本任务新增） ===== */
+const SCENE_EMOJI = { meal: '🍽', pack: '🧳', repair: '🔧', doc: '📄', schedule: '🗓' };
+const SESSIONS_KEY = 'juxu_sessions';
+
+const sidebar = document.getElementById('sidebar');
+const sidebarBackdrop = document.getElementById('sidebarBackdrop');
+const drawerToggle = document.getElementById('drawerToggle');
+const pinnedList = document.getElementById('pinnedList');
+const recentList = document.getElementById('recentList');
+const moreSessions = document.getElementById('moreSessions');
+const recipeGrid = document.getElementById('recipeGrid');
+const repairGrid = document.getElementById('repairGrid');
+const sessionSearch = document.getElementById('sessionSearch');
+const detailView = document.getElementById('detail');
+const shell = document.querySelector('.shell');
+
+let sessionsExpanded = false;
+let sessionFilter = '';
+
+function newSessionId() {
+  return 's-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8);
+}
+
+function currentSid() {
+  return localStorage.getItem('juxu_session_id') || '';
+}
+
+function loadSessions() {
+  try {
+    const arr = JSON.parse(localStorage.getItem(SESSIONS_KEY) || '[]');
+    return Array.isArray(arr) ? arr : [];
+  } catch (err) {
+    return [];
+  }
+}
+
+function saveSessions(list) {
+  localStorage.setItem(SESSIONS_KEY, JSON.stringify(list));
+}
+
+function upsertSession(text, scenes) {
+  const sid = currentSid();
+  if (!sid) return;
+  const list = loadSessions();
+  const title = text.length > 16 ? text.slice(0, 16) + '…' : text;
+  const sceneList = [...new Set((scenes || []).filter(k => SCENE_CN[k]))];
+  const hit = list.find(s => s.sid === sid);
+  if (hit) {
+    hit.title = title;
+    hit.ts = Date.now();
+    hit.scenes = sceneList;
+  } else {
+    list.push({ sid, title, ts: Date.now(), scenes: sceneList, pinned: false });
+  }
+  saveSessions(list);
+  renderSessions();
+}
+
+function renderSessionList(container, list) {
+  container.textContent = '';
+  if (!list.length) {
+    const empty = el('p', 'sb-empty');
+    empty.textContent = '暂无';
+    container.appendChild(empty);
+    return;
+  }
+  const sid = currentSid();
+  list.forEach(s => {
+    const item = el('button', 'sb-item' + (s.sid === sid ? ' is-active' : ''));
+    item.type = 'button';
+    const name = el('span', 'sb-item-title');
+    name.textContent = s.title || '未命名会话';
+    name.title = s.title || '';
+    const scenes = el('span', 'sb-item-scenes');
+    scenes.textContent = (s.scenes || []).map(k => SCENE_EMOJI[k] || '').join('');
+    item.appendChild(name);
+    item.appendChild(scenes);
+    item.addEventListener('click', () => switchSession(s.sid, s.title));
+    container.appendChild(item);
+  });
+}
+
+function renderSessions() {
+  const all = loadSessions();
+  const kw = sessionFilter.trim().toLowerCase();
+  const matched = kw
+    ? all.filter(s => String(s.title || '').toLowerCase().includes(kw))
+    : all.slice();
+  const pinned = matched.filter(s => s.pinned);
+  const rest = matched
+    .filter(s => !s.pinned)
+    .sort((a, b) => (b.ts || 0) - (a.ts || 0));
+  const recent = (kw || sessionsExpanded) ? rest : rest.slice(0, 6);
+  renderSessionList(pinnedList, pinned);
+  renderSessionList(recentList, recent);
+  moreSessions.hidden = Boolean(kw) || rest.length <= 6;
+  moreSessions.textContent = sessionsExpanded
+    ? '收起 ‹'
+    : '查看全部 ' + rest.length + ' 条 ›';
+}
+
+function closeDetail() {
+  detailView.hidden = true;
+  detailView.textContent = '';
+  shell.classList.remove('is-detail');
+  document.querySelectorAll('.lib-card.is-active')
+    .forEach(node => node.classList.remove('is-active'));
+}
+
+function clearMessages() {
+  closeDetail();
+  log.querySelectorAll('.msg, .switch-notice').forEach(node => node.remove());
+}
+
+function newChat() {
+  localStorage.setItem('juxu_session_id', newSessionId());
+  clearMessages();
+  if (intro) intro.classList.remove('is-hidden');
+  renderSessions();
+  closeDrawer();
+  q.focus();
+}
+
+function switchSession(sid, title) {
+  closeDrawer();
+  if (sid === currentSid()) return;
+  localStorage.setItem('juxu_session_id', sid);
+  clearMessages();
+  if (intro) intro.classList.add('is-hidden');
+  const notice = el('div', 'switch-notice');
+  notice.textContent = '已切换到：' + (title || '未命名会话') + '，接着说就行';
+  log.insertBefore(notice, log.firstChild);
+  renderSessions();
+  q.focus();
+}
+
+function detailSection(title, text) {
+  const sec = el('section', 'detail-sec');
+  const head = el('h3');
+  head.textContent = title;
+  const body = el('p');
+  body.textContent = text;
+  sec.appendChild(head);
+  sec.appendChild(body);
+  detailView.appendChild(sec);
+}
+
+function openDetail(kind, item) {
+  shell.classList.add('is-detail');
+  detailView.hidden = false;
+  detailView.textContent = '';
+  detailView.scrollTop = 0;
+
+  const head = el('div', 'detail-head');
+  const back = el('button', 'detail-back');
+  back.type = 'button';
+  back.textContent = '‹ 返回';
+  back.addEventListener('click', closeDetail);
+  const name = el('h2');
+  name.textContent = item.name;
+  head.appendChild(back);
+  head.appendChild(name);
+  detailView.appendChild(head);
+
+  const figure = el('div', 'detail-figure');
+  const img = document.createElement('img');
+  img.alt = item.name;
+  img.src = 'assets/' + kind + '/' + item.id + '.jpg';
+  img.onerror = () => {
+    if (img.dataset.fallback) return;
+    img.dataset.fallback = '1';
+    img.src = 'assets/' + kind + '/' + item.id + '-t.jpg';
+  };
+  figure.appendChild(img);
+  detailView.appendChild(figure);
+
+  // 家电占位步骤固定 4–5 行，与数据里的 steps 取较大值
+  const stepCount = kind === 'repairs' ? Math.max(4, item.steps || 0) : item.steps;
+  const meta = el('div', 'detail-meta');
+  if (kind === 'recipes') {
+    [item.time + ' 分钟', item.level].forEach(text => {
+      const node = el('span');
+      node.textContent = text;
+      meta.appendChild(node);
+    });
+    (item.tags || []).forEach(text => {
+      const node = el('span', 'detail-tag');
+      node.textContent = text;
+      meta.appendChild(node);
+    });
+  } else {
+    const symptom = el('span');
+    symptom.textContent = '现象：' + item.symptom;
+    const count = el('span');
+    count.textContent = '共 ' + stepCount + ' 步';
+    meta.appendChild(symptom);
+    meta.appendChild(count);
+  }
+  detailView.appendChild(meta);
+
+  if (kind === 'recipes') {
+    detailSection('配料', '配料表待接入');
+    detailSection('做法', '做法待接入');
+  } else {
+    detailSection('排查步骤', '排查步骤待接入');
+    const wrap = el('div', 'detail-steps');
+    for (let i = 1; i <= stepCount; i += 1) {
+      const row = el('div', 'step-row');
+      const num = el('span', 'step-num');
+      num.textContent = String(i).padStart(2, '0');
+      const text = el('span');
+      text.textContent = '待补充';
+      row.appendChild(num);
+      row.appendChild(text);
+      wrap.appendChild(row);
+    }
+    detailView.appendChild(wrap);
+  }
+
+  document.querySelectorAll('.lib-card').forEach(card => {
+    card.classList.toggle(
+      'is-active',
+      card.dataset.kind === kind && card.dataset.id === item.id
+    );
+  });
+}
+
+function buildLibraryGrid(container, kind, items) {
+  items.forEach(item => {
+    const card = el('button', 'lib-card');
+    card.type = 'button';
+    card.dataset.kind = kind;
+    card.dataset.id = item.id;
+
+    const box = el('span', 'lib-thumb');
+    const img = document.createElement('img');
+    img.alt = '';
+    img.loading = 'lazy';
+    img.src = 'assets/' + kind + '/' + item.id + '-t.jpg';
+    img.onerror = () => {
+      img.remove();
+      box.textContent = item.name.slice(0, 1);
+    };
+    box.appendChild(img);
+
+    const label = el('span', 'lib-name');
+    label.textContent = item.name;
+
+    card.appendChild(box);
+    card.appendChild(label);
+    card.addEventListener('click', () => openDetail(kind, item));
+    container.appendChild(card);
+  });
+}
+
+buildLibraryGrid(recipeGrid, 'recipes', RECIPES);
+buildLibraryGrid(repairGrid, 'repairs', APPLIANCES);
+
+document.querySelectorAll('.sb-title').forEach(title => {
+  title.addEventListener('click', () => {
+    const target = document.getElementById(title.dataset.target);
+    if (!target) return;
+    const collapsed = target.classList.toggle('is-hidden');
+    const arrow = title.querySelector('.sb-arrow');
+    if (arrow) arrow.textContent = collapsed ? '▸' : '▾';
+  });
+});
+
+sessionSearch.addEventListener('input', () => {
+  sessionFilter = sessionSearch.value;
+  renderSessions();
+});
+moreSessions.addEventListener('click', () => {
+  sessionsExpanded = !sessionsExpanded;
+  renderSessions();
+});
+document.getElementById('newChatBtn').addEventListener('click', newChat);
+document.getElementById('memoryBtn').addEventListener('click', () => console.log('记忆'));
+document.getElementById('settingsBtn').addEventListener('click', () => console.log('记忆 · 设置'));
+
+function openDrawer() {
+  sidebar.classList.add('is-open');
+  sidebarBackdrop.classList.add('is-open');
+  drawerToggle.setAttribute('aria-expanded', 'true');
+}
+function closeDrawer() {
+  sidebar.classList.remove('is-open');
+  sidebarBackdrop.classList.remove('is-open');
+  drawerToggle.setAttribute('aria-expanded', 'false');
+}
+drawerToggle.addEventListener('click', openDrawer);
+sidebarBackdrop.addEventListener('click', closeDrawer);
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape') closeDrawer();
+});
+window.addEventListener('resize', () => {
+  if (window.innerWidth >= 1100) closeDrawer();
+});
+
+renderSessions();
 </script>
 </body>
 </html>
