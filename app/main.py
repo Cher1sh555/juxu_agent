@@ -35,6 +35,42 @@ def _uploads_root() -> Path:
     return settings.data_dir / "uploads"
 
 
+# 只读知识库：data/kb/*.json，首次读取后常驻内存
+_KB_DIR = settings.data_dir / "kb"
+_KB_CACHE: dict[str, dict] = {}
+
+
+def _load_kb_file(name: str) -> dict:
+    """读取知识库 JSON；文件缺失或结构损坏一律抛 500，不静默返回空数组。"""
+    path = _KB_DIR / f"{name}.json"
+    if not path.is_file():
+        raise HTTPException(status_code=500, detail=f"知识库文件不存在：{path}")
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise HTTPException(status_code=500, detail=f"知识库文件读取失败：{path}（{exc}）")
+    if not isinstance(data, dict) or not isinstance(data.get("items"), list):
+        raise HTTPException(status_code=500, detail=f"知识库文件结构不合法：{path}")
+    return data
+
+
+def _kb(name: str) -> dict:
+    """按名取知识库；首次访问读盘并缓存，之后全部走内存。"""
+    if name not in _KB_CACHE:
+        _KB_CACHE[name] = _load_kb_file(name)
+    return _KB_CACHE[name]
+
+
+@app.on_event("startup")
+def _warm_kb_cache() -> None:
+    """启动时预热知识库；失败只记日志，接口访问时会给出明确的 500。"""
+    for name in ("recipes", "appliances"):
+        try:
+            _kb(name)
+        except HTTPException:
+            logger.warning("知识库预热失败：%s", name, exc_info=True)
+
+
 def _disp_param(text: str, key: str) -> str:
     """从 Content-Disposition 里取参数，兼容带引号与不带引号两种写法。
 
@@ -317,6 +353,54 @@ async def chat_stream_with_files(q: str, session_id: str | None = None, files: s
             logger.warning("图片未解析且问题指向图片，走降级回复")
             return _unparsed_image_reply(session_id)
     return await chat_stream(q=_compose_query(q, files), session_id=session_id)
+
+
+@app.get("/api/kb/recipes")
+def kb_recipes():
+    """菜谱列表：只返回列表页需要的精简字段。"""
+    return {"items": [
+        {
+            "id": item.get("id"),
+            "name": item.get("name"),
+            "thumb": item.get("thumb"),
+            "time_min": item.get("time_min"),
+            "difficulty": item.get("difficulty"),
+            "tags": item.get("tags") or [],
+        }
+        for item in _kb("recipes")["items"]
+    ]}
+
+
+@app.get("/api/kb/recipes/{recipe_id}")
+def kb_recipe(recipe_id: str):
+    """单个菜谱完整对象；找不到返回 404。"""
+    for item in _kb("recipes")["items"]:
+        if item.get("id") == recipe_id:
+            return item
+    raise HTTPException(status_code=404, detail=f"未找到菜谱：{recipe_id}")
+
+
+@app.get("/api/kb/appliances")
+def kb_appliances():
+    """家电列表：只返回列表页需要的精简字段。"""
+    return {"items": [
+        {
+            "id": item.get("id"),
+            "name": item.get("name"),
+            "thumb": item.get("thumb"),
+            "symptoms_count": len(item.get("symptoms") or []),
+        }
+        for item in _kb("appliances")["items"]
+    ]}
+
+
+@app.get("/api/kb/appliances/{appliance_id}")
+def kb_appliance(appliance_id: str):
+    """单个家电完整对象；找不到返回 404。"""
+    for item in _kb("appliances")["items"]:
+        if item.get("id") == appliance_id:
+            return item
+    raise HTTPException(status_code=404, detail=f"未找到家电：{appliance_id}")
 
 
 app.include_router(chat_router, prefix="/api")

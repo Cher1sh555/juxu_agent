@@ -856,6 +856,18 @@
     transition: background-color 160ms var(--ease);
   }
   .lib-card:hover { background: var(--color-muted); }
+  .lib-retry {
+    grid-column: 1 / -1;
+    padding: 10px 8px;
+    border: 1px dashed var(--color-line);
+    border-radius: var(--radius-sm);
+    background: none;
+    color: var(--color-muted-foreground);
+    font: inherit;
+    font-size: 12px;
+    cursor: pointer;
+  }
+  .lib-retry:hover { background: var(--color-muted); color: var(--ink); }
   .lib-thumb {
     display: grid;
     place-items: center;
@@ -1067,11 +1079,11 @@
       <button type="button" class="sb-more" id="moreSessions" hidden></button>
     </section>
     <section class="sb-section">
-      <h3 class="sb-title" data-target="recipeGrid"><span>食谱</span><span class="sb-count">12 道</span><span class="sb-arrow">▾</span></h3>
+      <h3 class="sb-title" data-target="recipeGrid"><span>食谱</span><span class="sb-count" id="recipeCount"></span><span class="sb-arrow">▾</span></h3>
       <div class="sb-grid" id="recipeGrid"></div>
     </section>
     <section class="sb-section">
-      <h3 class="sb-title" data-target="repairGrid"><span>家电自查</span><span class="sb-count">8 类</span><span class="sb-arrow">▸</span></h3>
+      <h3 class="sb-title" data-target="repairGrid"><span>家电自查</span><span class="sb-count" id="repairCount"></span><span class="sb-arrow">▸</span></h3>
       <div class="sb-grid is-hidden" id="repairGrid"></div>
     </section>
     </div>
@@ -1163,63 +1175,7 @@
 </div>
 
 <script>
-const RECIPES = [
-  {id:"tomato-egg",name:"番茄炒蛋",time:10,level:"简单",tags:["家常","快手"],
-   ingredients:[{name:"番茄",amount:"2 个（约 400g）"},{name:"鸡蛋",amount:"3 个"},{name:"小葱",amount:"1 根"},{name:"盐",amount:"2g"},{name:"白糖",amount:"3g"},{name:"食用油",amount:"30ml"}],
-   steps:["番茄去蒂切滚刀块，小葱切末。","鸡蛋打散，加一小撮盐搅匀。","热锅倒 20ml 油，中大火倒入蛋液，凝固定型后划散盛出。","锅内留底油，下番茄翻炒至出汁变软，加白糖和盐。","倒回鸡蛋快速翻匀，撒葱花出锅。"]},
-  {id:"braised-pork",name:"红烧肉",time:70,level:"中等",tags:["硬菜","宴客"],
-   ingredients:[{name:"五花肉",amount:"500g"},{name:"冰糖",amount:"25g"},{name:"生姜",amount:"4 片"},{name:"八角",amount:"2 颗"},{name:"桂皮",amount:"1 段"},{name:"生抽",amount:"30ml"},{name:"老抽",amount:"10ml"},{name:"料酒",amount:"30ml"},{name:"盐",amount:"适量"},{name:"热水",amount:"800ml"}],
-   steps:["五花肉切 3cm 见方块，冷水下锅加料酒焯 3 分钟，捞出用温水冲净。","锅中不放油，中小火煸肉块至出油、表面微黄，盛出。","留少许底油，下冰糖小火炒至融化变琥珀色。","倒入肉块快速翻炒上色，加姜片、八角、桂皮炒香。","加生抽、老抽、料酒，倒热水没过肉，大火烧开转小火炖 45 分钟。","开盖大火收汁，汤汁浓稠裹住肉块即可，尝味补盐。"]},
-  {id:"pepper-pork",name:"青椒肉丝",time:15,level:"简单",tags:["家常","下饭"],
-   ingredients:[{name:"猪里脊",amount:"250g"},{name:"青椒",amount:"3 个"},{name:"蒜",amount:"3 瓣"},{name:"生抽",amount:"15ml"},{name:"料酒",amount:"10ml"},{name:"淀粉",amount:"5g"},{name:"盐",amount:"2g"},{name:"食用油",amount:"30ml"}],
-   steps:["里脊切细丝，加生抽、料酒、淀粉抓匀腌 10 分钟。","青椒去籽切丝，蒜切片。","热锅多油，下肉丝大火滑散至变色，盛出。","底油爆香蒜片，下青椒丝大火炒 1 分钟至断生。","倒回肉丝，加盐翻匀出锅。"]},
-  {id:"kungpao-chicken",name:"宫保鸡丁",time:20,level:"中等",tags:["川菜","下饭"],
-   ingredients:[{name:"鸡腿肉",amount:"300g"},{name:"花生米",amount:"60g"},{name:"干辣椒",amount:"8 个"},{name:"花椒",amount:"1 小把"},{name:"葱白",amount:"2 段"},{name:"姜蒜末",amount:"各 5g"},{name:"生抽",amount:"20ml"},{name:"香醋",amount:"15ml"},{name:"白糖",amount:"12g"},{name:"淀粉",amount:"8g"},{name:"料酒",amount:"10ml"}],
-   steps:["鸡腿肉切 1.5cm 丁，加料酒、少许生抽、淀粉抓匀腌 15 分钟。","调碗汁：生抽、香醋、白糖、淀粉加 30ml 清水搅匀。","冷油下花生米小火炸香，捞出放凉。","热锅下鸡丁大火滑炒至变白，盛出。","底油下干辣椒、花椒小火炒香，加姜蒜末、葱白。","倒回鸡丁，淋碗汁快速翻匀收稠，关火拌入花生米。"]},
-  {id:"mapo-tofu",name:"麻婆豆腐",time:15,level:"简单",tags:["川菜","素食"],
-   ingredients:[{name:"嫩豆腐",amount:"400g"},{name:"牛肉末",amount:"80g"},{name:"郫县豆瓣酱",amount:"25g"},{name:"豆豉",amount:"10g"},{name:"蒜末",amount:"10g"},{name:"辣椒粉",amount:"5g"},{name:"花椒粉",amount:"2g"},{name:"生抽",amount:"10ml"},{name:"淀粉",amount:"8g"},{name:"葱花",amount:"适量"},{name:"食用油",amount:"40ml"}],
-   steps:["豆腐切 2cm 方块，放淡盐水中浸 5 分钟，捞出沥干。","热锅下油，炒散牛肉末至酥香。","转小火下豆瓣酱、豆豉炒出红油，加蒜末、辣椒粉。","加 200ml 热水烧开，轻轻推入豆腐，小火煮 3 分钟。","淋水淀粉勾芡，分两次勾至汤汁挂勺。","出锅撒花椒粉和葱花。"]},
-  {id:"cola-wings",name:"可乐鸡翅",time:25,level:"简单",tags:["快手","小孩爱吃"],
-   ingredients:[{name:"鸡中翅",amount:"10 个"},{name:"可乐",amount:"330ml"},{name:"生抽",amount:"20ml"},{name:"老抽",amount:"5ml"},{name:"姜",amount:"3 片"},{name:"料酒",amount:"15ml"},{name:"白芝麻",amount:"少许"}],
-   steps:["鸡翅两面各划两刀，冷水下锅加姜片、料酒焯 3 分钟，捞出擦干。","平底锅少油，鸡翅皮朝下中小火煎至两面金黄。","加生抽、老抽翻匀上色。","倒入可乐没过鸡翅，大火烧开转中小火焖 15 分钟。","开盖大火收汁至浓稠挂壁，撒白芝麻。"]},
-  {id:"potato-shred",name:"酸辣土豆丝",time:12,level:"简单",tags:["快手","素菜"],
-   ingredients:[{name:"土豆",amount:"2 个（约 400g）"},{name:"干辣椒",amount:"5 个"},{name:"花椒",amount:"10 粒"},{name:"蒜",amount:"3 瓣"},{name:"白醋",amount:"20ml"},{name:"盐",amount:"3g"},{name:"食用油",amount:"30ml"}],
-   steps:["土豆去皮切细丝，泡冷水冲去表面淀粉，沥干。","干辣椒剪段，蒜切片。","热锅下油，小火爆香花椒后捞出，下干辣椒、蒜片。","转大火倒入土豆丝，快速翻炒 2 分钟。","沿锅边淋白醋，加盐炒匀，断生即出锅，保持脆感。"]},
-  {id:"tomato-beef",name:"西红柿牛腩",time:90,level:"中等",tags:["炖菜","暖胃"],
-   ingredients:[{name:"牛腩",amount:"600g"},{name:"番茄",amount:"3 个"},{name:"洋葱",amount:"半个"},{name:"姜",amount:"4 片"},{name:"番茄酱",amount:"30g"},{name:"生抽",amount:"20ml"},{name:"料酒",amount:"20ml"},{name:"盐",amount:"适量"},{name:"食用油",amount:"30ml"}],
-   steps:["牛腩切 3cm 块，冷水下锅焯水去浮沫，捞出温水洗净。","番茄去皮切块，洋葱切丝。","热锅下油，炒香洋葱和姜片，下番茄炒至软烂出汁。","加番茄酱炒匀，倒入牛腩翻炒上色，加生抽、料酒。","倒热水没过食材，大火烧开转小火炖 70 分钟。","加盐调味，大火略收汁即可。"]},
-  {id:"garlic-broccoli",name:"蒜蓉西兰花",time:10,level:"简单",tags:["素菜","低脂"],
-   ingredients:[{name:"西兰花",amount:"1 颗（约 400g）"},{name:"蒜",amount:"5 瓣"},{name:"盐",amount:"3g"},{name:"蚝油",amount:"10ml"},{name:"食用油",amount:"20ml"},{name:"淀粉",amount:"少许"}],
-   steps:["西兰花切小朵，淡盐水泡 10 分钟，冲净。","水烧开加少许盐和油，下西兰花焯 1 分钟，捞出过凉水沥干。","蒜切末，热锅下油小火炒香蒜末。","倒入西兰花大火翻炒 1 分钟，加盐、蚝油。","淋少许水淀粉勾薄芡，翻匀出锅。"]},
-  {id:"egg-fried-rice",name:"蛋炒饭",time:10,level:"简单",tags:["主食","快手"],
-   ingredients:[{name:"隔夜米饭",amount:"2 碗"},{name:"鸡蛋",amount:"2 个"},{name:"小葱",amount:"2 根"},{name:"盐",amount:"3g"},{name:"生抽",amount:"5ml"},{name:"食用油",amount:"30ml"}],
-   steps:["米饭提前打散，尽量粒粒分开。","鸡蛋打散，葱切葱花。","热锅多油，倒蛋液炒成碎块盛出。","锅内补油，下米饭大火翻炒 2 分钟至米粒跳动。","倒回鸡蛋，加盐、生抽炒匀，撒葱花出锅。"]},
-  {id:"seaweed-soup",name:"紫菜蛋花汤",time:8,level:"简单",tags:["汤品","快手"],
-   ingredients:[{name:"紫菜",amount:"5g"},{name:"鸡蛋",amount:"2 个"},{name:"小葱",amount:"1 根"},{name:"虾皮",amount:"5g（可选）"},{name:"盐",amount:"3g"},{name:"香油",amount:"几滴"},{name:"白胡椒粉",amount:"少许"},{name:"清水",amount:"700ml"}],
-   steps:["紫菜撕小块放碗底，鸡蛋打散，葱切末。","锅中水烧开，加盐调味。","转小火，沿锅边缓缓淋入蛋液，静置 5 秒再轻推成蛋花。","倒入放紫菜的碗中，加虾皮、白胡椒粉、香油，撒葱花。"]},
-  {id:"cucumber-salad",name:"凉拌黄瓜",time:8,level:"简单",tags:["凉菜","解腻"],
-   ingredients:[{name:"黄瓜",amount:"2 根"},{name:"蒜",amount:"4 瓣"},{name:"小米椒",amount:"2 个"},{name:"生抽",amount:"20ml"},{name:"香醋",amount:"15ml"},{name:"白糖",amount:"5g"},{name:"盐",amount:"3g"},{name:"香油",amount:"10ml"}],
-   steps:["黄瓜洗净拍裂，切 3cm 段。","加 3g 盐抓匀腌 10 分钟，倒掉析出的水。","蒜切末，小米椒切圈。","调汁：生抽、香醋、白糖、香油、蒜末、辣椒圈搅匀。","倒入黄瓜拌匀，静置 5 分钟入味即可。"]}
-];
-
-const APPLIANCES = [
-  {id:"socket",name:"插座跳闸",symptom:"插上就跳、面板发烫",steps:4,
-   checks:["先断总闸，拔掉该面板上所有电器，确认面板无发烫、无焦味。","只插一盏台灯试送电，若能正常通电，说明是原先某件电器功率过大或漏电。","逐件插回电器，每插一件观察是否再跳，定位到具体那一件。","若空载也跳闸、或面板有烧灼痕迹，立即停止使用，联系持证电工更换面板与线路。"]},
-  {id:"faucet",name:"水龙头漏水",symptom:"关不严、滴答不停",steps:3,
-   checks:["判断漏水位置：出水口滴漏多为阀芯密封圈老化，把手根部渗水多为 O 型圈。","关闭台盆下方角阀，拆下把手螺丝，取出阀芯。","携带旧阀芯去五金店配同型号更换；若阀体开裂则整只更换。"]},
-  {id:"drain",name:"下水道返味",symptom:"地漏返臭、排水变慢",steps:4,
-   checks:["拆下地漏盖，清理毛发和皂垢，这是返味最常见的原因。","检查是否装了防臭芯（硅胶或翻板式），没有的话加装一个。","倒入 1 升热水加半杯小苏打、半杯白醋，静置 30 分钟后冲水，溶解管壁油垢。","若多个地漏同时返味、排水明显变慢，可能是主管道堵塞，需请专业疏通。"]},
-  {id:"toilet",name:"马桶堵塞",symptom:"水位上涨、冲不下去",steps:4,
-   checks:["停止冲水，避免水位继续上涨溢出。","用皮碗对准排水口，快速下压上提 10–15 次，形成压力差。","若无效，倒入约 40℃ 温水半桶，静置 10 分钟软化后再搋。","仍不通则用疏通弹簧从排水口深入；若水位不降且多处排水异常，联系疏通师傅。"]},
-  {id:"aircon",name:"空调不制冷",symptom:"出风不凉、吹热风",steps:5,
-   checks:["确认遥控器模式为制冷、温度设定低于室温，检查是否误设成送风或除湿。","摸室外机是否运转、铜管是否冰凉；外机不转多为压缩机或启动电容故障。","拆下室内机滤网清洗，积灰严重会明显降低制冷效果。","观察室内机是否结冰，结冰多为缺氟或滤网堵塞。","以上均正常仍不冷，多为制冷剂不足，需联系售后检漏加氟，不要自行添加。"]},
-  {id:"fridge",name:"冰箱不制冷",symptom:"冷藏室变温、结霜",steps:4,
-   checks:["检查电源和温控旋钮位置，确认门封条是否严密（夹一张纸抽不出为正常）。","停机 6 小时彻底化霜后再通电，若恢复制冷多为化霜系统故障。","听压缩机是否有运转声，无声但灯亮多为启动器或压缩机损坏。","冷藏室不冷但冷冻正常，多为风道风扇或风门故障，需报修。"]},
-  {id:"washer",name:"洗衣机不脱水",symptom:"报错停机、桶内有水",steps:5,
-   checks:["查看面板报错代码，对照说明书定位，常见为排水异常与门锁故障。","检查机门是否关严，门锁感应不到会拒绝脱水。","取出滤网清理硬币、发卡等异物，检查排水管是否打折或高于 1 米。","衣物是否严重偏载，重新抖散铺平后再启动。","以上均正常仍报错，多为排水泵或门锁开关损坏，需售后检修。"]},
-  {id:"router",name:"路由器断网",symptom:"灯闪红、连不上网",steps:4,
-   checks:["看指示灯：WAN 口灯不亮为入户线路问题，LOS 红灯闪为光路故障，需报运营商。","断电 30 秒后重启路由器与光猫，等待 2 分钟看是否恢复。","用手机连 WiFi 测速，若 WiFi 正常但有线不通，检查网线和水晶头。","能连上但上不了网，登录管理页查看拨号状态；若显示未连接，重新输入宽带账号密码。"]}
-];
+/* 菜谱 / 家电知识库已外置到 data/kb/*.json，运行时从 /api/kb/* 只读接口加载 */
 
 const log = document.getElementById('log');
 const q = document.getElementById('q');
@@ -1234,6 +1190,7 @@ const SCENE_VAR = {
 const STATUS_CN = {
   pending: '排队中', running: '处理中', success: '完成', failed: '失败', skipped: '跳过'
 };
+const DIFFICULTY_CN = { 1: '简单', 2: '中等', 3: '较难' };
 const ICON_ATTR = 'width="16" height="16" viewBox="0 0 24 24" fill="none" ' +
   'stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" ' +
   'aria-hidden="true"';
@@ -1253,6 +1210,22 @@ function el(tag, cls) {
 
 // 轻量 Markdown 渲染：标题 / 无序 / 有序 / 段落
 // 全程使用 textContent，不拼 innerHTML，避免注入
+// 行内加粗：把 **文字** 渲染成 <strong>，避免星号原样露出
+function inlineRich(text) {
+  const frag = document.createDocumentFragment();
+  String(text).split(/\*\*(.+?)\*\*/g).forEach((part, i) => {
+    if (!part) return;
+    if (i % 2) {
+      const s = document.createElement('strong');
+      s.textContent = part;
+      frag.appendChild(s);
+    } else {
+      frag.appendChild(document.createTextNode(part));
+    }
+  });
+  return frag;
+}
+
 function renderRich(text) {
   const frag = document.createDocumentFragment();
   let list = null;
@@ -1312,14 +1285,14 @@ function renderRich(text) {
         frag.appendChild(list);
       }
       const li = el('li');
-      li.textContent = om ? om[2] : um[1];
+      li.appendChild(inlineRich(om ? om[2] : um[1]));
       list.appendChild(li);
       continue;
     }
 
     list = null;
     const p = el('p', 'md-p');
-    p.textContent = line;
+    p.appendChild(inlineRich(line));
     frag.appendChild(p);
   }
   return frag;
@@ -1773,10 +1746,10 @@ function detailSection(title, text) {
   detailView.appendChild(sec);
 }
 
-function renderIngredients(list) {
+function renderIngredients(list, title) {
   const sec = el('section', 'detail-sec');
   const head = el('h3');
-  head.textContent = '配料';
+  head.textContent = title || '配料';
   sec.appendChild(head);
   const wrap = el('div', 'ingredient-list');
   (list || []).forEach(g => {
@@ -1794,6 +1767,7 @@ function renderIngredients(list) {
 }
 
 function renderSteps(title, list) {
+  if (!list || !list.length) return;
   const sec = el('section', 'detail-sec');
   const head = el('h3');
   head.textContent = title;
@@ -1833,18 +1807,18 @@ function openDetail(kind, item) {
   const figure = el('div', 'detail-figure');
   const img = document.createElement('img');
   img.alt = item.name;
-  img.src = '/static/assets/' + kind + '/' + item.id + '.jpg';
+  img.src = item.image || ('/static/assets/' + kind + '/' + item.id + '.jpg');
   img.onerror = () => {
     if (img.dataset.fallback) return;
     img.dataset.fallback = '1';
-    img.src = '/static/assets/' + kind + '/' + item.id + '-t.jpg';
+    img.src = item.thumb || ('/static/assets/' + kind + '/' + item.id + '-t.jpg');
   };
   figure.appendChild(img);
   detailView.appendChild(figure);
 
   const meta = el('div', 'detail-meta');
   if (kind === 'recipes') {
-    [item.time + ' 分钟', item.level].forEach(text => {
+    [item.time_min + ' 分钟', DIFFICULTY_CN[item.difficulty] || item.difficulty].forEach(text => {
       const node = el('span');
       node.textContent = text;
       meta.appendChild(node);
@@ -1856,19 +1830,29 @@ function openDetail(kind, item) {
     });
   } else {
     const symptom = el('span');
-    symptom.textContent = '现象：' + item.symptom;
+    symptom.textContent = '现象：' + (item.symptoms || []).join('、');
     const count = el('span');
-    count.textContent = '共 ' + item.steps + ' 步';
+    count.textContent = '共 ' + ((item.steps || []).length) + ' 步';
     meta.appendChild(symptom);
     meta.appendChild(count);
   }
   detailView.appendChild(meta);
 
   if (kind === 'recipes') {
-    renderIngredients(item.ingredients);
+    renderIngredients(item.main_ingredients);
+    const seasonings = (item.seasonings || []).map(text => {
+      const idx = text.lastIndexOf(' ');
+      return idx > 0
+        ? { name: text.slice(0, idx), amount: text.slice(idx + 1) }
+        : { name: text, amount: '' };
+    });
+    if (seasonings.length) renderIngredients(seasonings, '调味料');
     renderSteps('做法', item.steps);
   } else {
-    renderSteps('排查步骤', item.checks);
+    renderSteps('常见现象', item.symptoms);
+    renderSteps('先这样排查', item.checks);
+    renderSteps('处理步骤', item.steps);
+    renderSteps('安全提醒', item.danger);
   }
 
   document.querySelectorAll('.lib-card').forEach(card => {
@@ -1880,6 +1864,7 @@ function openDetail(kind, item) {
 }
 
 function buildLibraryGrid(container, kind, items) {
+  container.innerHTML = '';
   items.forEach(item => {
     const card = el('button', 'lib-card');
     card.type = 'button';
@@ -1890,7 +1875,7 @@ function buildLibraryGrid(container, kind, items) {
     const img = document.createElement('img');
     img.alt = '';
     img.loading = 'lazy';
-    img.src = '/static/assets/' + kind + '/' + item.id + '-t.jpg';
+    img.src = item.thumb || ('/static/assets/' + kind + '/' + item.id + '-t.jpg');
     img.onerror = () => {
       img.remove();
       box.textContent = item.name.slice(0, 1);
@@ -1902,13 +1887,87 @@ function buildLibraryGrid(container, kind, items) {
 
     card.appendChild(box);
     card.appendChild(label);
-    card.addEventListener('click', () => openDetail(kind, item));
+    card.addEventListener('click', () => loadKbDetail(kind, item.id));
     container.appendChild(card);
   });
 }
 
-buildLibraryGrid(recipeGrid, 'recipes', RECIPES);
-buildLibraryGrid(repairGrid, 'repairs', APPLIANCES);
+async function loadKbDetail(kind, id) {
+  const apiKind = kind === 'recipes' ? 'recipes' : 'appliances';
+  try {
+    const res = await fetch('/api/kb/' + apiKind + '/' + encodeURIComponent(id));
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    openDetail(kind, await res.json());
+  } catch (err) {
+    console.warn('知识库详情加载失败', err);
+  }
+}
+
+const KB_CACHE_KEYS = { recipes: 'kb_recipes_v2', appliances: 'kb_appliances_v2' };
+
+function readKbCache(key) {
+  try {
+    const raw = sessionStorage.getItem(key);
+    return raw ? JSON.parse(raw) : null;
+  } catch (err) {
+    return null;
+  }
+}
+
+function writeKbCache(key, items) {
+  try {
+    sessionStorage.setItem(key, JSON.stringify(items));
+  } catch (err) {
+    console.warn('知识库缓存写入失败', err);
+  }
+}
+
+function showLibraryError(container) {
+  container.innerHTML = '';
+  const retry = el('button', 'lib-retry');
+  retry.type = 'button';
+  retry.textContent = '数据加载失败，点此重试';
+  retry.addEventListener('click', () => loadLibrary());
+  container.appendChild(retry);
+}
+
+function setLibCount(container, kind, items) {
+  // 数量跟着数据走，新增菜谱不用再改 HTML
+  const id = kind === 'recipes' ? 'recipeCount' : 'repairCount';
+  const span = document.getElementById(id);
+  if (!span) return;
+  const unit = kind === 'recipes' ? '道' : '类';
+  span.textContent = items.length ? items.length + ' ' + unit : '';
+}
+
+async function fillLibrary(container, kind, api, cacheKey) {
+  const cached = readKbCache(cacheKey);
+  if (Array.isArray(cached)) {
+    setLibCount(container, kind, cached);
+    buildLibraryGrid(container, kind, cached);
+    return;
+  }
+  try {
+    const res = await fetch(api);
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const items = (await res.json()).items || [];
+    writeKbCache(cacheKey, items);
+    setLibCount(container, kind, items);
+    buildLibraryGrid(container, kind, items);
+  } catch (err) {
+    console.warn('知识库列表加载失败：' + api, err);
+    showLibraryError(container);
+  }
+}
+
+function loadLibrary() {
+  return Promise.all([
+    fillLibrary(recipeGrid, 'recipes', '/api/kb/recipes', KB_CACHE_KEYS.recipes),
+    fillLibrary(repairGrid, 'repairs', '/api/kb/appliances', KB_CACHE_KEYS.appliances),
+  ]);
+}
+
+loadLibrary();
 
 document.querySelectorAll('.sb-title').forEach(title => {
   title.addEventListener('click', () => {

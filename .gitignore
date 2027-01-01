@@ -34,3 +34,6 @@ data/cache/
 .DS_Store
 
 # 仓库根的 8 位随机目录/文件是 TEMP 不可写时 tempfile 的回退产物，见 scripts/clean_tmp.ps1
+
+# TRAE 项目级技能包（自动安装的设计类 Skill，不入库）
+.trae/
